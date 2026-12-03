@@ -338,6 +338,8 @@ public final class MinimalMiniplayerPatch {
     private static final List<View> viewsBehind = new ArrayList<>();
     private static final int[] glassPlayerLocation = new int[2];
     private static final int[] glassContainerLocation = new int[2];
+    private static final Rect lastGlassBounds = new Rect();
+    private static float lastGlassCornerRadius = Float.NaN;
     private static final int[] navigationCapsuleSpan = new int[2];
     private static final int[] seekbarLocation = new int[2];
 
@@ -1025,6 +1027,26 @@ public final class MinimalMiniplayerPatch {
 
     /**
      * Injection point.
+     * <p>
+     * YouTube has put the children of the watch layout back in its own order, with the player in front
+     * of the bar of type 2.
+     */
+    public static void onWatchLayoutChildrenOrdered() {
+        if (!ENABLED || getCurrentMiniplayerType() != MINIMAL_BAR_2) return;
+
+        try {
+            // Not looked up here, the order is only changed once the player has been found.
+            View watchPlayer = watchPlayerRef.get();
+            if (watchPlayer != null) {
+                updateSlide(watchPlayer);
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "onWatchLayoutChildrenOrdered failure", ex);
+        }
+    }
+
+    /**
+     * Injection point.
      */
     public static void setBoundsController(MiniplayerBoundsController controller) {
         // Also kept for the other miniplayer types, to move them above the keyboard.
@@ -1601,6 +1623,8 @@ public final class MinimalMiniplayerPatch {
         glassRef = new WeakReference<>(glass);
         glassContainerRef = new WeakReference<>(container);
         glassOriginalBackground = null;
+        lastGlassBounds.setEmpty();
+        lastGlassCornerRadius = Float.NaN;
 
         // A new glass is made for every new container, and again for the same container once the old
         // glass is garbage collected, so the listener is moved instead of added again. A view that is not
@@ -1649,8 +1673,43 @@ public final class MinimalMiniplayerPatch {
         if (container.getBackground() == glass) {
             // The theme may have changed, and the glass follows the player while it moves.
             glass.updateStyle();
-            container.invalidate();
+            if (hasGlassGeometryChanged(container)) {
+                container.invalidate();
+            }
+        } else {
+            lastGlassBounds.setEmpty();
+            lastGlassCornerRadius = Float.NaN;
         }
+    }
+
+    private static boolean hasGlassGeometryChanged(View container) {
+        View player = watchPlayer();
+        final int left;
+        final int top;
+        final int width;
+        final int height;
+        if (player == null || player.getWidth() <= 0 || player.getHeight() <= 0) {
+            left = 0;
+            top = 0;
+            width = container.getWidth();
+            height = container.getHeight();
+        } else {
+            player.getLocationInWindow(glassPlayerLocation);
+            container.getLocationInWindow(glassContainerLocation);
+            left = glassPlayerLocation[0] - glassContainerLocation[0];
+            top = glassPlayerLocation[1] - glassContainerLocation[1];
+            width = player.getWidth();
+            height = player.getHeight();
+        }
+        final float cornerRadius = glassCornerRadius(height) * slideCornerFraction();
+        if (lastGlassBounds.left == left && lastGlassBounds.top == top
+                && lastGlassBounds.width() == width && lastGlassBounds.height() == height
+                && Float.compare(lastGlassCornerRadius, cornerRadius) == 0) {
+            return false;
+        }
+        lastGlassBounds.set(left, top, left + width, top + height);
+        lastGlassCornerRadius = cornerRadius;
+        return true;
     }
 
     /**
@@ -1828,18 +1887,25 @@ public final class MinimalMiniplayerPatch {
             // The order is put back when the bar goes away. It also decides who gets a touch first,
             // and a bar left in front swallows the taps that should reach the expanded player.
             // Not from showControls(), which YouTube bypasses when it puts the bar up itself.
-            // Called for every bounds change, tick and frame of a slide, and does nothing once the order is set.
+            // Called for every bounds change, tick and frame of a slide, and only checks the order once it is set.
             final boolean over = inBarMode() || slideContentShown;
-            if (barDrawsOverPlayer != over) {
-                View barContainer = barContainerRef.get();
+            View barContainer = barContainerRef.get();
+            // YouTube can move the player in front of the bar again while the bar is up, which then stays
+            // hidden behind the video, also for the next videos. So the order is checked, not only remembered.
+            final boolean behindPlayer = over && barDrawsOverPlayer && barContainer != null
+                    && barContainer.getParent() instanceof ViewGroup parent
+                    && parent.indexOfChild(barContainer) < parent.indexOfChild(watchPlayer);
+            if (barDrawsOverPlayer != over || behindPlayer) {
                 if (barContainer != null && barContainer.getParent() instanceof ViewGroup parent) {
                     if (over) {
-                        barIndexInParent = parent.indexOfChild(barContainer);
+                        if (!barDrawsOverPlayer) {
+                            barIndexInParent = parent.indexOfChild(barContainer);
 
-                        originalBarBackground = barContainer.getBackground();
-                        // The video is the background, the controls on top of it already dim it.
-                        // The glass is drawn over the video instead, and dims it itself.
-                        barContainer.setBackground(GLASS ? glassFor(barContainer) : null);
+                            originalBarBackground = barContainer.getBackground();
+                            // The video is the background, the controls on top of it already dim it.
+                            // The glass is drawn over the video instead, and dims it itself.
+                            barContainer.setBackground(GLASS ? glassFor(barContainer) : null);
+                        }
                         parent.bringChildToFront(barContainer);
                     } else {
                         barContainer.setBackground(originalBarBackground);
