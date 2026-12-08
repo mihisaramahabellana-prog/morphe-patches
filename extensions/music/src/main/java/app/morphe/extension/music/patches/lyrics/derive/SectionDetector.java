@@ -39,10 +39,6 @@ public final class SectionDetector {
     private SectionDetector() {
     }
 
-    /**
-     * Whether sections are detected with AI. The setting keeps its value while showing sections
-     * or lyrics is turned off, so its availability is checked too.
-     */
     public static boolean isEnabled() {
         return Settings.LYRICS_USE_AI_SECTION.get() && Settings.LYRICS_USE_AI_SECTION.isAvailable();
     }
@@ -106,10 +102,13 @@ public final class SectionDetector {
                                          String baseUrl, String apiToken, String model) {
         String prompt = OpenAIClient.renderPrompt(Settings.LYRICS_AI_SECTION_PROMPT.get(),
                 "section", "", title, artist, lines);
+        if (OpenAIClient.isGeminiMode()) {
+            return GeminiClient.mapSectionsJson(
+                    Settings.LYRICS_AI_GEMINI_API_TOKEN.get(), model, prompt, lines);
+        }
         return OpenAIClient.mapLines(baseUrl, apiToken, model, prompt, lines);
     }
 
-    /** Only the lines the AI named keep a label, which is how the view already reads a section. */
     @Nullable
     public static Lyrics applySections(Lyrics lyrics, @Nullable List<String> sections) {
         if (sections == null) {
@@ -138,7 +137,6 @@ public final class SectionDetector {
                 lyrics.formatType(), lyrics.sourceUrl(), lyrics.about(), lyrics.agentNames());
     }
 
-    /** {@return true when {@code label} is empty or an AI skip placeholder (e.g. {@code "SKIP: ..."})} */
     public static boolean isSkipLabel(@Nullable String label) {
         if (OpenAIClient.isSkipToken(label)) {
             return true;
@@ -165,8 +163,6 @@ public final class SectionDetector {
         String label = i < sections.size() ? sections.get(i) : null;
         if (label != null) {
             label = label.trim();
-            // mapLines already turns a skipped line into an empty entry; SKIP placeholders are
-            // rejected here too so cached or unparsed answers cannot become section labels.
             if (isSkipLabel(label)) {
                 label = null;
             }
