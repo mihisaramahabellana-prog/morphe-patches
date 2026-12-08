@@ -23,18 +23,14 @@ import app.morphe.extension.shared.Utils;
  */
 public final class ProcessingProviders {
 
-    /** Translation and romanization already included in the lyrics source. */
     public static final String EMBEDDED = "embedded";
     public static final String GOOGLE = "google";
     public static final String LOCAL = "local";
-    /** The Rime word tables, the user's own lists included. Named "Rime Wordlist" in the settings. */
     public static final String RIME = "rime";
-    /** The system ICU transliterator, a fallback that needs no download. Named "ICU Transliterator". */
     public static final String ICU = "icu";
     public static final String OPENAI_COMPATIBLE = "openai_compatible";
     public static final String DEEPL = "deepl";
 
-    /** Brand names, kept out of the string resources so no translation can restate them. */
     public static final String EMBEDDED_LABEL = "Embedded";
     public static final String GOOGLE_LABEL = "Google Translate";
     public static final String OPENAI_COMPATIBLE_LABEL = "OpenAI Compatible";
@@ -51,7 +47,7 @@ public final class ProcessingProviders {
             "embedded,google,-openai_compatible,-deepl";
     public static final String DEFAULT_ROMANIZATION_ORDER =
             "embedded,google,-local,-rime,icu,-openai_compatible";
-    /** Endpoints offered by name, in the order they are listed. */
+
     public static final List<EndpointPreset> ENDPOINT_PRESETS = List.of(
             EndpointPreset.of("OpenAI", "https://api.openai.com/v1"),
             EndpointPreset.of("Anthropic Claude", "https://api.anthropic.com/v1"),
@@ -164,6 +160,12 @@ public final class ProcessingProviders {
 
     @Nullable
     public static Result mapLines(String provider, String prompt, List<String> lines) {
+        return mapLines(provider, prompt, lines, false);
+    }
+
+    @Nullable
+    public static Result mapLines(String provider, String prompt, List<String> lines,
+                                  boolean includeSections) {
         if (!OPENAI_COMPATIBLE.equals(provider)) {
             return null;
         }
@@ -172,6 +174,10 @@ public final class ProcessingProviders {
             return null;
         }
         OpenAIClient.clearLastError();
+        if (OpenAIClient.isGeminiMode()) {
+            return GeminiClient.mapLinesJson(
+                    Settings.LYRICS_AI_GEMINI_API_TOKEN.get(), model, prompt, lines, includeSections);
+        }
         final String response = OpenAIClient.request(Settings.LYRICS_AI_BASE_URL.get(),
                 Settings.LYRICS_AI_API_TOKEN.get(), model, prompt);
         if (response == null) {
@@ -202,9 +208,14 @@ public final class ProcessingProviders {
         }
     }
 
-    public record Result(@Nullable List<String> lines, String model, boolean skipsEveryLine) {
+    public record Result(@Nullable List<String> lines, String model,
+                         boolean skipsEveryLine, @Nullable List<String> sections) {
         public Result(List<String> lines, String model) {
-            this(lines, model, false);
+            this(lines, model, false, null);
+        }
+
+        public Result(@Nullable List<String> lines, String model, boolean skipsEveryLine) {
+            this(lines, model, skipsEveryLine, null);
         }
     }
 }
