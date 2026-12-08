@@ -220,14 +220,20 @@ public final class LyricsTranslator {
             return UNCHANGED;
         }
 
+        final boolean wantSections = !deepl && Settings.LYRICS_SHOW_SECTION.get();
         ProcessingProviders.Result ai = deepl
                 ? deepLTranslate(lines, language)
                 : ProcessingProviders.mapLines(provider, OpenAIClient.renderPrompt(
-                Settings.LYRICS_AI_TRANSLATION_PROMPT.get(), "translation",
-                language, track.title(), track.artist(), lines), lines);
+                        Settings.LYRICS_AI_TRANSLATION_PROMPT.get(), "translation",
+                        language, track.title(), track.artist(), lines), lines, wantSections);
         if (ai == null) {
             return null;
         }
+
+        if (hasAnySection(ai.sections())) {
+            LyricsCache.putSectionAI(track, source, lines, ai.sections());
+        }
+
         if (ai.skipsEveryLine() || deepl && isSameAsSource(ai.lines(), lines)) {
             LyricsCache.putTranslationAI(track, source, language, lines, lines, provider);
             return UNCHANGED;
@@ -239,6 +245,18 @@ public final class LyricsTranslator {
         List<String> translated = sanitizeTranslation(ai.lines());
         LyricsCache.putTranslationAI(track, source, language, lines, translated, provider);
         return new ProviderTranslation(translated, false, true, ai.model());
+    }
+
+    private static boolean hasAnySection(@Nullable List<String> sections) {
+        if (sections == null) {
+            return false;
+        }
+        for (String label : sections) {
+            if (!SectionDetector.isSkipLabel(label)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<String> sanitizeTranslation(List<String> lines) {
