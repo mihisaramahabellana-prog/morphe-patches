@@ -1,5 +1,6 @@
 package app.morphe.extension.music.patches.askmusic;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -30,8 +31,22 @@ public final class AskMusicCardViews {
         boolean isBusy();
     }
 
+    private static final String[][] TRANSLATE_LANGUAGES = {
+            {"Sinhala", "සිංහල (Sinhala)"},
+            {"English", "English"},
+            {"Tamil", "தமிழ் (Tamil)"},
+            {"Hindi", "हिन्दी (Hindi)"},
+            {"Japanese", "日本語 (Japanese)"},
+            {"Spanish", "Español (Spanish)"},
+            {"Korean", "한국어 (Korean)"},
+            {"French", "Français (French)"}
+    };
+
     private AskMusicCardViews() {}
 
+    // -------------------------------------------------------------------------
+    // 1. Quick Clues Card (Clarify Mode)
+    // -------------------------------------------------------------------------
     public static View buildClarifyCard(Context context,
                                         List<AskMusicModels.ClarifyQuestion> questions,
                                         Actions actions) {
@@ -169,6 +184,9 @@ public final class AskMusicCardViews {
         return card;
     }
 
+    // -------------------------------------------------------------------------
+    // 2. Single Track Card
+    // -------------------------------------------------------------------------
     public static View buildSingleTrackCard(Context context, AskMusicModels.TrackItem track, Actions actions) {
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -282,6 +300,9 @@ public final class AskMusicCardViews {
         return card;
     }
 
+    // -------------------------------------------------------------------------
+    // 3. Lyrics & Meaning Card (with 1-Tap Language Translate)
+    // -------------------------------------------------------------------------
     public static View buildLyricsCard(Context context, AskMusicModels.LyricsCardData data, Actions actions) {
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -414,22 +435,31 @@ public final class AskMusicCardViews {
             actions.onPlaySingleTrack(new AskMusicModels.TrackItem(
                     data.title, data.artist, data.title + " " + data.artist, "", data.videoId));
         });
-        btnRow.addView(playBtn, weightLp(context, 1f, 0, 6));
+        btnRow.addView(playBtn, weightLp(context, 0.9f, 0, 5));
 
         TextView copyBtn = makeOutlineBtn(context, "Copy");
         copyBtn.setOnClickListener(v -> {
             actions.onHaptic(v);
             actions.onCopyText(data.title + " Lyrics", showingMeaning[0] ? data.meaningText : data.lyricsText);
         });
-        btnRow.addView(copyBtn, weightLp(context, 0.9f, 0, 6));
+        btnRow.addView(copyBtn, weightLp(context, 0.8f, 0, 5));
 
-        TextView vibeBtn = makeOutlineBtn(context, "Similar Vibe");
+        // 1-Tap Translate Meaning Button
+        TextView translateBtn = makeOutlineBtn(context, "Translate");
+        translateBtn.setOnClickListener(v -> {
+            if (actions.isBusy()) return;
+            actions.onHaptic(v);
+            showTranslateLanguagePicker(context, data, actions);
+        });
+        btnRow.addView(translateBtn, weightLp(context, 1f, 0, 5));
+
+        TextView vibeBtn = makeOutlineBtn(context, "Similar");
         vibeBtn.setOnClickListener(v -> {
             if (actions.isBusy()) return;
             actions.onHaptic(v);
             actions.onSendMessage("Create a 15-song playlist matching the vibe of " + data.title + " by " + data.artist);
         });
-        btnRow.addView(vibeBtn, weightLp(context, 1.2f, 0, 0));
+        btnRow.addView(vibeBtn, weightLp(context, 0.9f, 0, 0));
 
         card.addView(btnRow, brLp);
 
@@ -440,6 +470,64 @@ public final class AskMusicCardViews {
         return card;
     }
 
+    private static void showTranslateLanguagePicker(Context context, AskMusicModels.LyricsCardData data, Actions actions) {
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(context, 18), dp(context, 16), dp(context, 18), dp(context, 12));
+        root.setBackgroundColor(Color.parseColor("#120F1D"));
+
+        TextView title = new TextView(context);
+        title.setText("Translate Meaning To");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.bottomMargin = dp(context, 10);
+        root.addView(title, tLp);
+
+        AlertDialog dlg = new AlertDialog.Builder(context)
+                .setView(root)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        dlg.setOnShowListener(d -> {
+            if (dlg.getWindow() != null) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#120F1D"));
+                bg.setCornerRadius(dp(context, 16));
+                bg.setStroke(dp(context, 1), Color.parseColor("#7C3AED"));
+                dlg.getWindow().setBackgroundDrawable(bg);
+            }
+        });
+
+        for (String[] lang : TRANSLATE_LANGUAGES) {
+            TextView row = new TextView(context);
+            row.setText(lang[1]);
+            row.setTextColor(Color.parseColor("#F5F3FF"));
+            row.setTextSize(13.5f);
+            row.setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10));
+            row.setBackground(roundedBg(context, "#1C162E", 10, "#3B2D5E"));
+
+            row.setOnClickListener(v -> {
+                actions.onHaptic(v);
+                dlg.dismiss();
+                actions.onSendMessage("Explain the lyrics meaning of " + data.title
+                        + " by " + data.artist + " in " + lang[0] + ".");
+            });
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = dp(context, 6);
+            root.addView(row, rLp);
+        }
+
+        dlg.show();
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Playlist Card (with ✦ Cover / Aura Canvas Button)
+    // -------------------------------------------------------------------------
     public static View buildPlaylistCard(Context context, AskMusicModels.PlaylistData plan, Actions actions) {
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -591,25 +679,34 @@ public final class AskMusicCardViews {
             card.addView(toggleAll);
         }
 
+        // Action Buttons Row (Play | ✦ Cover | Save)
         LinearLayout btnRow = new LinearLayout(context);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         brLp.topMargin = dp(context, 8);
 
-        TextView playAllBtn = makeGradientBtn(context, "▶ Play Playlist");
+        TextView playAllBtn = makeGradientBtn(context, "▶ Play");
         playAllBtn.setOnClickListener(v -> {
             actions.onHaptic(v);
             actions.onPlayPlaylist(plan);
         });
-        btnRow.addView(playAllBtn, weightLp(context, 1.4f, 0, 6));
+        btnRow.addView(playAllBtn, weightLp(context, 1.2f, 0, 5));
+
+        // ✦ Cover Button (Aura Canvas)
+        TextView artBtn = makeOutlineBtn(context, "✦ Cover");
+        artBtn.setOnClickListener(v -> {
+            actions.onHaptic(v);
+            AskMusicArtworkDialog.show(context, plan.title, plan.description, cover::setImageBitmap);
+        });
+        btnRow.addView(artBtn, weightLp(context, 1f, 0, 5));
 
         TextView saveBtn = makeOutlineBtn(context, "Save");
         saveBtn.setOnClickListener(v -> {
             actions.onHaptic(v);
             actions.onSavePlaylist(plan);
         });
-        btnRow.addView(saveBtn, weightLp(context, 1f, 0, 0));
+        btnRow.addView(saveBtn, weightLp(context, 0.85f, 0, 0));
 
         card.addView(btnRow, brLp);
 
@@ -619,6 +716,10 @@ public final class AskMusicCardViews {
         card.setLayoutParams(rootLp);
         return card;
     }
+
+    // -------------------------------------------------------------------------
+    // UI Style Helpers
+    // -------------------------------------------------------------------------
 
     private static TextView makeTabChip(Context context, String label, boolean selected) {
         TextView tv = new TextView(context);
