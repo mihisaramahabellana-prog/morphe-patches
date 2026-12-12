@@ -63,6 +63,8 @@ public final class AskMusicStudioDialog {
     private String currentSessionTitle = "Ask Music Chat";
 
     @Nullable private NowPlayingInfo activeNowPlaying;
+    @Nullable private String activePlaylistTitle;
+    private String activeChatLanguage = "auto";
 
     private Dialog dialog;
     private LinearLayout shell;
@@ -74,6 +76,8 @@ public final class AskMusicStudioDialog {
     private ImageView nowPlayingThumb;
     private TextView nowPlayingTitleTv;
     private TextView nowPlayingArtistTv;
+    private LinearLayout playlistBanner;
+    private TextView playlistBannerTitle;
     private ScrollView chatScroll;
     private LinearLayout chatContainer;
     private LinearLayout emptyStateView;
@@ -176,15 +180,23 @@ public final class AskMusicStudioDialog {
     };
 
     public AskMusicStudioDialog(Context context, String initialPrompt) {
-        this(context, initialPrompt, false, null);
+        this(context, initialPrompt, false, null, null);
     }
 
     public AskMusicStudioDialog(Context context, String initialPrompt,
                                 boolean openedFromPlayer, @Nullable NowPlayingInfo nowPlaying) {
+        this(context, initialPrompt, openedFromPlayer, nowPlaying, null);
+    }
+
+    public AskMusicStudioDialog(Context context, String initialPrompt,
+                                boolean openedFromPlayer, @Nullable NowPlayingInfo nowPlaying,
+                                @Nullable String playlistTitle) {
         this.context = context;
         this.initialPrompt = initialPrompt == null ? "" : initialPrompt.trim();
         this.openedFromPlayer = openedFromPlayer;
         this.activeNowPlaying = nowPlaying;
+        this.activePlaylistTitle = (playlistTitle == null || playlistTitle.trim().isEmpty())
+                ? null : playlistTitle.trim();
         this.memoryStore = new AskMusicMemoryStore(context.getFilesDir());
         this.currentSessionId = memoryStore.createNewSessionId();
     }
@@ -211,6 +223,7 @@ public final class AskMusicStudioDialog {
 
         shell.addView(buildDragHandle());
         shell.addView(buildTopBar());
+        shell.addView(buildPlaylistBanner());
         shell.addView(buildNowPlayingBanner());
 
         chatScroll = new ScrollView(context);
@@ -276,7 +289,7 @@ public final class AskMusicStudioDialog {
         }
 
         List<AskMusicMemoryStore.ChatSessionRecord> sessions = memoryStore.listSessions();
-        if (!openedFromPlayer && initialPrompt.isEmpty() && !sessions.isEmpty()) {
+        if (!openedFromPlayer && activePlaylistTitle == null && initialPrompt.isEmpty() && !sessions.isEmpty()) {
             restoreSession(sessions.get(0));
         } else {
             renderEmptyState();
@@ -290,6 +303,60 @@ public final class AskMusicStudioDialog {
         if (!initialPrompt.isEmpty()) {
             sendMessage(initialPrompt, null, null);
         }
+    }
+
+    private View buildPlaylistBanner() {
+        playlistBanner = new LinearLayout(context);
+        playlistBanner.setOrientation(LinearLayout.HORIZONTAL);
+        playlistBanner.setGravity(Gravity.CENTER_VERTICAL);
+        playlistBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        playlistBanner.setBackground(roundedBg("#211538", 14, "#EC4899"));
+        playlistBanner.setVisibility(activePlaylistTitle != null ? View.VISIBLE : View.GONE);
+
+        ImageView sparkle = new ImageView(context);
+        sparkle.setImageDrawable(new AskMusicGlowViews.SparkleDrawable(Color.parseColor("#F472B6")));
+        playlistBanner.addView(sparkle, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+        LinearLayout info = new LinearLayout(context);
+        info.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        iLp.leftMargin = dp(10);
+
+        playlistBannerTitle = new TextView(context);
+        playlistBannerTitle.setText(activePlaylistTitle != null ? "Playlist: " + activePlaylistTitle : "");
+        playlistBannerTitle.setTextColor(Color.WHITE);
+        playlistBannerTitle.setTextSize(13);
+        playlistBannerTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        playlistBannerTitle.setMaxLines(1);
+        playlistBannerTitle.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(playlistBannerTitle);
+
+        TextView sub = new TextView(context);
+        sub.setText("Craft AI artwork or expand this playlist");
+        sub.setTextColor(Color.parseColor("#E9D5FF"));
+        sub.setTextSize(11);
+        info.addView(sub);
+        playlistBanner.addView(info, iLp);
+
+        TextView canvasChip = makeMiniBannerChip("✦ Aura Canvas");
+        canvasChip.setOnClickListener(v -> {
+            hapticTap(v);
+            if (activePlaylistTitle != null) {
+                AskMusicArtworkDialog.show(context, activePlaylistTitle, null, null);
+            }
+        });
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ccLp.leftMargin = dp(6);
+        playlistBanner.addView(canvasChip, ccLp);
+
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.leftMargin = dp(14);
+        bLp.rightMargin = dp(14);
+        bLp.bottomMargin = dp(8);
+        playlistBanner.setLayoutParams(bLp);
+        return playlistBanner;
     }
 
     private void refreshLiveNowPlayingAsync() {
@@ -1004,6 +1071,10 @@ public final class AskMusicStudioDialog {
 
     private List<String> buildWelcomeChips() {
         List<String> chips = new ArrayList<>();
+        if (activePlaylistTitle != null) {
+            chips.add("Recommend 10 more tracks matching playlist: " + activePlaylistTitle);
+            chips.add("What is the general mood & vibe of " + activePlaylistTitle + "?");
+        }
         if (activeNowPlaying != null && activeNowPlaying.hasTrackDetails()) {
             chips.add("Tell me the story & meaning behind " + activeNowPlaying.title);
             chips.add("Create a 15-song mix similar to " + activeNowPlaying.title);
@@ -1071,6 +1142,28 @@ public final class AskMusicStudioDialog {
         sendMessage(text, bmp, b64);
     }
 
+    private void detectAndLockLanguage(String text) {
+        if (text == null) return;
+        for (char c : text.toCharArray()) {
+            if (c >= '\u0D80' && c <= '\u0DFF') {
+                activeChatLanguage = "Sinhala";
+                return;
+            }
+            if (c >= '\u0B80' && c <= '\u0BFF') {
+                activeChatLanguage = "Tamil";
+                return;
+            }
+            if (c >= '\u0900' && c <= '\u097F') {
+                activeChatLanguage = "Hindi";
+                return;
+            }
+            if ((c >= '\u3040' && c <= '\u30FF') || (c >= '\u4E00' && c <= '\u9FAF')) {
+                activeChatLanguage = "Japanese";
+                return;
+            }
+        }
+    }
+
     private void sendMessage(String userMessage, @Nullable Bitmap previewBmp, @Nullable String imageBase64) {
         String apiKey = AskMusicAgent.getActiveApiKeyStatic();
         if (apiKey.isEmpty() && !AskMusicAgent.isOpenAiMode()) {
@@ -1079,6 +1172,8 @@ public final class AskMusicStudioDialog {
             AskMusicPanelDialogs.showQuickApiKeyDialog(context, panelHost);
             return;
         }
+
+        detectAndLockLanguage(userMessage);
 
         if (emptyStateView != null && emptyStateView.getParent() == chatContainer) {
             chatContainer.removeView(emptyStateView);
@@ -1108,6 +1203,15 @@ public final class AskMusicStudioDialog {
         String rawMem = memoryStore.buildMemoryPromptBlock();
         String combinedMemory = (summary.isEmpty() ? "" : "Profile Summary: " + summary + "\n") + rawMem;
 
+        if (!"auto".equals(activeChatLanguage)) {
+            combinedMemory = "Conversation Language Directive: User is conversing in " + activeChatLanguage
+                    + ". ALWAYS respond in " + activeChatLanguage
+                    + " for assistantMessage and lyricsMeaning unless explicitly asked otherwise.\n"
+                    + combinedMemory;
+        }
+
+        final String finalMemory = combinedMemory;
+
         executor.execute(() -> {
             try {
                 AskMusicAgent agent = new AskMusicAgent();
@@ -1115,7 +1219,7 @@ public final class AskMusicStudioDialog {
                         apiKey,
                         chatHistory,
                         defaultCount,
-                        combinedMemory,
+                        finalMemory,
                         activeNowPlaying,
                         this::updateTypingText
                 );
