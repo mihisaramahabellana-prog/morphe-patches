@@ -24,6 +24,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
+
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
@@ -79,16 +81,84 @@ public final class AskMusicToolbar {
 
         button.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            AskMusicPatch.openStudio(v.getContext());
+            Activity act = Utils.getActivity();
+            String detectedPlaylist = detectActivePlaylistTitle(act);
+            if (detectedPlaylist != null && !detectedPlaylist.isEmpty()) {
+                AskMusicPatch.openStudioForPlaylist(v.getContext(), detectedPlaylist);
+            } else {
+                AskMusicPatch.openStudio(v.getContext());
+            }
         });
 
         button.setOnLongClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            showSavedPlaylistsDialog(v.getContext());
+            Activity act = Utils.getActivity();
+            String detectedPlaylist = detectActivePlaylistTitle(act);
+            if (detectedPlaylist != null && !detectedPlaylist.isEmpty()) {
+                AskMusicPatch.openAuraCanvas(v.getContext(), detectedPlaylist, null);
+            } else {
+                showSavedPlaylistsDialog(v.getContext());
+            }
             return true;
         });
 
         return button;
+    }
+
+    @Nullable
+    private static String detectActivePlaylistTitle(@Nullable Activity activity) {
+        if (activity == null) return null;
+        try {
+            View decor = activity.getWindow().getDecorView();
+            return searchPlaylistTitleInViewGroup(decor);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static String searchPlaylistTitleInViewGroup(View root) {
+        if (!(root instanceof ViewGroup)) return null;
+        ViewGroup vg = (ViewGroup) root;
+
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            View child = vg.getChildAt(i);
+            if (child instanceof TextView) {
+                String txt = ((TextView) child).getText().toString();
+                if (isPlaylistSubtitleClue(txt)) {
+                    String nearbyTitle = findNearbyTitleText(vg, i);
+                    if (nearbyTitle != null) return nearbyTitle;
+                }
+            } else if (child instanceof ViewGroup) {
+                String res = searchPlaylistTitleInViewGroup(child);
+                if (res != null) return res;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isPlaylistSubtitleClue(String txt) {
+        if (txt == null || txt.isEmpty()) return false;
+        String l = txt.toLowerCase(Locale.US);
+        boolean hasDot = l.contains("•") || l.contains("·");
+        boolean hasKeywords = l.contains("private") || l.contains("public") || l.contains("unlisted")
+                || l.contains("tracks") || l.contains("songs") || l.contains("minutes")
+                || l.contains("hours") || l.contains("seconds");
+        return hasDot && hasKeywords;
+    }
+
+    @Nullable
+    private static String findNearbyTitleText(ViewGroup parent, int subtitleIndex) {
+        for (int j = subtitleIndex - 1; j >= Math.max(0, subtitleIndex - 3); j--) {
+            View v = parent.getChildAt(j);
+            if (v instanceof TextView) {
+                String t = ((TextView) v).getText().toString().trim();
+                if (!t.isEmpty() && !isPlaylistSubtitleClue(t) && t.length() < 90) {
+                    return t;
+                }
+            }
+        }
+        return null;
     }
 
     public static void showSavedPlaylistsDialog(Context context) {
@@ -191,24 +261,11 @@ public final class AskMusicToolbar {
                     });
                     actionsRow.addView(copyBtn, weightLp(context, 1.1f, 0, 5));
 
-                    String oauth = Settings.ASK_MUSIC_YT_OAUTH_TOKEN.get().trim();
-                    if (!oauth.isEmpty()) {
-                        TextView syncBtn = makeMiniBtn(context, "Sync YT", "#251D3A");
-                        syncBtn.setOnClickListener(v -> {
-                            Toast.makeText(context, "Syncing to YouTube...", Toast.LENGTH_SHORT).show();
-                            Executors.newSingleThreadExecutor().execute(() -> {
-                                try {
-                                    YouTubeDataApiAdapter yt = new YouTubeDataApiAdapter(
-                                            Settings.ASK_MUSIC_YT_API_KEY.get(), oauth, Settings.ASK_MUSIC_YT_PRIVACY.get());
-                                    String ytId = yt.savePlaylist(rec.plan);
-                                    mainHandler.post(() -> Toast.makeText(context, "Synced (" + ytId + ")", Toast.LENGTH_LONG).show());
-                                } catch (Exception ex) {
-                                    mainHandler.post(() -> Toast.makeText(context, "Sync failed: " + ex.getMessage(), Toast.LENGTH_LONG).show());
-                                }
-                            });
-                        });
-                        actionsRow.addView(syncBtn, weightLp(context, 1f, 0, 5));
-                    }
+                    TextView canvasBtn = makeMiniBtn(context, "✦ Canvas", "#251D3A");
+                    canvasBtn.setOnClickListener(v -> {
+                        AskMusicArtworkDialog.show(context, rec.plan.title, rec.plan.description, null);
+                    });
+                    actionsRow.addView(canvasBtn, weightLp(context, 1f, 0, 5));
 
                     TextView delBtn = makeMiniBtn(context, "Delete", "#3B1826");
                     delBtn.setOnClickListener(v -> {
