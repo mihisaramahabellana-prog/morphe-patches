@@ -64,6 +64,8 @@ public final class AskMusicToolbar {
                 item.setActionView(createToolbarButton(activity));
             }
             item.setVisible(true);
+            Activity act = Utils.getActivity();
+            AskMusicPlaylistHeaderHook.tryAttach(act, detectActivePlaylistTitle(act));
         } catch (Exception ex) {
             Logger.printException(() -> "AskMusicToolbar.showToolbarButton failure", ex);
         }
