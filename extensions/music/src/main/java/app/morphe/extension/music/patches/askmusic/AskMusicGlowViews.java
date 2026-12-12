@@ -24,7 +24,7 @@ import android.view.animation.LinearInterpolator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.widget.AppCompatTextView;
+import android.widget.TextView;
 
 public final class AskMusicGlowViews {
 
@@ -249,7 +249,7 @@ public final class AskMusicGlowViews {
     // -------------------------------------------------------------------------
     // Hero Title: "It's Morphing Time!" with Animated Shimmer
     // -------------------------------------------------------------------------
-    public static final class MorphingGlowTitleView extends AppCompatTextView {
+  public static final class MorphingGlowTitleView extends TextView {
         private final ValueAnimator animator;
         private float shift = 0f;
 
