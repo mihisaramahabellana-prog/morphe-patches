@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.preference.Preference;
 import android.text.InputType;
 import android.util.AttributeSet;
 import android.view.Gravity;
@@ -18,9 +19,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.preference.Preference;
 
 import java.util.Collections;
 import java.util.concurrent.Executors;
@@ -29,34 +28,32 @@ import app.morphe.extension.music.patches.askmusic.AskMusicAgent;
 import app.morphe.extension.music.patches.askmusic.AskMusicModels;
 import app.morphe.extension.music.settings.Settings;
 
-@SuppressWarnings("unused")
+@SuppressWarnings({"deprecation", "unused"})
 public class AskMusicConfigPreference extends Preference {
 
-    public AskMusicConfigPreference(@NonNull Context context, @Nullable AttributeSet attrs, int defStyleAttr, int defStyleRes) {
+    public AskMusicConfigPreference(Context context, @Nullable AttributeSet attrs, int defStyleAttr, int defStyleRes) {
         super(context, attrs, defStyleAttr, defStyleRes);
-        init();
+        setPersistent(false);
     }
 
-    public AskMusicConfigPreference(@NonNull Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
+    public AskMusicConfigPreference(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        init();
+        setPersistent(false);
     }
 
-    public AskMusicConfigPreference(@NonNull Context context, @Nullable AttributeSet attrs) {
+    public AskMusicConfigPreference(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
-        init();
+        setPersistent(false);
     }
 
-    public AskMusicConfigPreference(@NonNull Context context) {
+    public AskMusicConfigPreference(Context context) {
         super(context);
-        init();
+        setPersistent(false);
     }
 
-    private void init() {
-        setOnPreferenceClickListener(preference -> {
-            showConfigDialog(getContext());
-            return true;
-        });
+    @Override
+    protected void onClick() {
+        showConfigDialog(getContext());
     }
 
     public static String toModelsUrl(String baseUrl) {
@@ -108,7 +105,6 @@ public class AskMusicConfigPreference extends Preference {
         container.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 380)));
 
-        // Gemini section
         LinearLayout geminiSection = new LinearLayout(context);
         geminiSection.setOrientation(LinearLayout.VERTICAL);
         EditText gemKey = addField(context, geminiSection, "Gemini API Key",
@@ -117,7 +113,6 @@ public class AskMusicConfigPreference extends Preference {
                 Settings.ASK_MUSIC_GEMINI_MODEL.get(), AskMusicAgent.DEFAULT_GEMINI_MODEL, false);
         form.addView(geminiSection);
 
-        // OpenAI section
         LinearLayout openAiSection = new LinearLayout(context);
         openAiSection.setOrientation(LinearLayout.VERTICAL);
 
@@ -159,23 +154,22 @@ public class AskMusicConfigPreference extends Preference {
         openAiSection.addView(presetRow, 1, prLp);
         form.addView(openAiSection);
 
-        // Live Test Connection button + status
         TextView testBtn = new TextView(context);
         testBtn.setText("▶ Test Connection");
         testBtn.setTextColor(Color.WHITE);
         testBtn.setTextSize(13);
         testBtn.setTypeface(Typeface.DEFAULT_BOLD);
         testBtn.setGravity(Gravity.CENTER);
-        testBtn.setPadding(dp(context, 12), dp(10), dp(12), dp(10));
+        testBtn.setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10));
         GradientDrawable testBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Color.parseColor("#7C3AED"), Color.parseColor("#EC4899")});
-        testBg.setCornerRadius(dp(12));
+        testBg.setCornerRadius(dp(context, 12));
         testBtn.setBackground(testBg);
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tbLp.topMargin = dp(6);
-        tbLp.bottomMargin = dp(8);
+        tbLp.topMargin = dp(context, 6);
+        tbLp.bottomMargin = dp(context, 8);
         form.addView(testBtn, tbLp);
 
         TextView testStatus = new TextView(context);
@@ -184,7 +178,6 @@ public class AskMusicConfigPreference extends Preference {
         testStatus.setVisibility(View.GONE);
         form.addView(testStatus);
 
-        // YouTube Data API v3 Sync Section
         TextView ytHeader = new TextView(context);
         ytHeader.setText("YouTube Data API v3 Sync (Optional)");
         ytHeader.setTextColor(Color.parseColor("#F472B6"));
@@ -192,8 +185,8 @@ public class AskMusicConfigPreference extends Preference {
         ytHeader.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams yhLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        yhLp.topMargin = dp(12);
-        yhLp.bottomMargin = dp(4);
+        yhLp.topMargin = dp(context, 12);
+        yhLp.bottomMargin = dp(context, 4);
         form.addView(ytHeader, yhLp);
 
         EditText ytApiKey = addField(context, form, "YouTube API Key",
