@@ -55,7 +55,6 @@ public final class AskMusicArtworkDialog {
         root.setPadding(dp(context, 18), dp(context, 18), dp(context, 18), dp(context, 16));
         root.setBackground(roundedBg(context, "#120E1F", 20, "#7C3AED"));
 
-        // Header
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -77,7 +76,7 @@ public final class AskMusicArtworkDialog {
         closeBtn.setText("✕");
         closeBtn.setTextColor(Color.parseColor("#A193B8"));
         closeBtn.setTextSize(15);
-        closeBtn.setPadding(dp(context, 8), dp(4), dp(4), dp(4));
+        closeBtn.setPadding(dp(context, 8), dp(context, 4), dp(context, 4), dp(context, 4));
         closeBtn.setOnClickListener(v -> dialog.dismiss());
         header.addView(closeBtn);
         root.addView(header);
@@ -92,19 +91,17 @@ public final class AskMusicArtworkDialog {
         stLp.bottomMargin = dp(context, 10);
         root.addView(subTv, stLp);
 
-        // 1:1 Preview Box
         ImageView previewImage = new ImageView(context);
         previewImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
         previewImage.setBackground(roundedBg(context, "#1E1832", 14, "#5B21B6"));
         previewImage.setClipToOutline(true);
         previewImage.setImageDrawable(new AskMusicGlowViews.SparkleDrawable(Color.parseColor("#5B21B6")));
 
-        LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(dp(context, 210), dp(210));
+        LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(dp(context, 210), dp(context, 210));
         piLp.gravity = Gravity.CENTER_HORIZONTAL;
         piLp.bottomMargin = dp(context, 12);
         root.addView(previewImage, piLp);
 
-        // 2-Pill Free Engine Selector
         final NanoBananaClient.Mode[] selectedMode = {NanoBananaClient.Mode.EDITORIAL_AI};
         LinearLayout modeRow = new LinearLayout(context);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -137,7 +134,6 @@ public final class AskMusicArtworkDialog {
         modeRow.addView(pillDiffusion, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(modeRow, mrLp);
 
-        // Prompt Input
         String initialPrompt = (defaultMood != null && !defaultMood.isEmpty())
                 ? defaultMood : (playlistTitle + ", aesthetic music cover");
 
@@ -148,14 +144,13 @@ public final class AskMusicArtworkDialog {
         promptInput.setTextColor(Color.WHITE);
         promptInput.setTextSize(13);
         promptInput.setMaxLines(2);
-        promptInput.setPadding(dp(context, 12), dp(9), dp(12), dp(9));
+        promptInput.setPadding(dp(context, 12), dp(context, 9), dp(context, 12), dp(context, 9));
         promptInput.setBackground(roundedBg(context, "#181426", 10, "#4C1D95"));
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pLp.bottomMargin = dp(context, 8);
         root.addView(promptInput, pLp);
 
-        // Style Chips
         HorizontalScrollView chipScroll = new HorizontalScrollView(context);
         chipScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chipRow = new LinearLayout(context);
@@ -165,7 +160,7 @@ public final class AskMusicArtworkDialog {
             chip.setText(style);
             chip.setTextColor(Color.parseColor("#E9D5FF"));
             chip.setTextSize(11);
-            chip.setPadding(dp(context, 10), dp(6), dp(10), dp(6));
+            chip.setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6));
             chip.setBackground(roundedBg(context, "#1E1832", 8, "#5B21B6"));
             chip.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -201,11 +196,11 @@ public final class AskMusicArtworkDialog {
         genBtn.setTextSize(13);
         genBtn.setTypeface(Typeface.DEFAULT_BOLD);
         genBtn.setGravity(Gravity.CENTER);
-        genBtn.setPadding(dp(context, 10), dp(10), dp(10), dp(10));
+        genBtn.setPadding(dp(context, 10), dp(context, 10), dp(context, 10), dp(context, 10));
         GradientDrawable gBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Color.parseColor("#7C3AED"), Color.parseColor("#EC4899")});
-        gBg.setCornerRadius(dp(12));
+        gBg.setCornerRadius(dp(context, 12));
         genBtn.setBackground(gBg);
 
         TextView saveBtn = new TextView(context);
@@ -214,7 +209,7 @@ public final class AskMusicArtworkDialog {
         saveBtn.setTextSize(12.5f);
         saveBtn.setTypeface(Typeface.DEFAULT_BOLD);
         saveBtn.setGravity(Gravity.CENTER);
-        saveBtn.setPadding(dp(context, 10), dp(10), dp(10), dp(10));
+        saveBtn.setPadding(dp(context, 10), dp(context, 10), dp(context, 10), dp(context, 10));
         saveBtn.setBackground(roundedBg(context, "#261C38", 12, "#7C3AED"));
         saveBtn.setVisibility(View.GONE);
 
@@ -299,7 +294,7 @@ public final class AskMusicArtworkDialog {
         tv.setTextSize(11.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(context, 8), dp(8), dp(8), dp(8));
+        tv.setPadding(dp(context, 8), dp(context, 8), dp(context, 8), dp(context, 8));
         return tv;
     }
 
