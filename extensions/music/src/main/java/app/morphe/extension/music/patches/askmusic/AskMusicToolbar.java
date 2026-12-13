@@ -8,8 +8,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -24,12 +22,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.Nullable;
-
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import app.morphe.extension.music.settings.Settings;
@@ -42,12 +39,10 @@ public final class AskMusicToolbar {
 
     private static final int MENU_ITEM_ID = ResourceUtils.getIdIdentifier("morphe_ask_music_menu_item");
     private static final int TOOLBAR_ORDER = 1;
+    private static final ExecutorService PLAY_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private AskMusicToolbar() {}
 
-    /**
-     * Injection point called from MusicActivity.onCreateOptionsMenu and ToolbarServerButtons.
-     */
     public static void showToolbarButton(Menu menu) {
         if (menu == null || !Settings.ASK_MUSIC_ENABLED.get()) return;
 
@@ -58,14 +53,13 @@ public final class AskMusicToolbar {
                 item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
             }
 
+            Activity activity = Utils.getActivity();
             if (item.getActionView() == null) {
-                Activity activity = Utils.getActivity();
                 if (activity == null) return;
                 item.setActionView(createToolbarButton(activity));
             }
             item.setVisible(true);
-            Activity act = Utils.getActivity();
-            AskMusicPlaylistHeaderHook.tryAttach(act, detectActivePlaylistTitle(act));
+            AskMusicPlaylistHeaderHook.installAndScan(activity);
         } catch (Exception ex) {
             Logger.printException(() -> "AskMusicToolbar.showToolbarButton failure", ex);
         }
@@ -83,8 +77,7 @@ public final class AskMusicToolbar {
 
         button.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            Activity act = Utils.getActivity();
-            String detectedPlaylist = detectActivePlaylistTitle(act);
+            String detectedPlaylist = AskMusicPlaylistHeaderHook.detectActivePlaylistTitle(Utils.getActivity());
             if (detectedPlaylist != null && !detectedPlaylist.isEmpty()) {
                 AskMusicPatch.openStudioForPlaylist(v.getContext(), detectedPlaylist);
             } else {
@@ -94,8 +87,7 @@ public final class AskMusicToolbar {
 
         button.setOnLongClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            Activity act = Utils.getActivity();
-            String detectedPlaylist = detectActivePlaylistTitle(act);
+            String detectedPlaylist = AskMusicPlaylistHeaderHook.detectActivePlaylistTitle(Utils.getActivity());
             if (detectedPlaylist != null && !detectedPlaylist.isEmpty()) {
                 AskMusicPatch.openAuraCanvas(v.getContext(), detectedPlaylist, null);
             } else {
@@ -107,65 +99,8 @@ public final class AskMusicToolbar {
         return button;
     }
 
-    @Nullable
-    private static String detectActivePlaylistTitle(@Nullable Activity activity) {
-        if (activity == null) return null;
-        try {
-            View decor = activity.getWindow().getDecorView();
-            return searchPlaylistTitleInViewGroup(decor);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    @Nullable
-    private static String searchPlaylistTitleInViewGroup(View root) {
-        if (!(root instanceof ViewGroup)) return null;
-        ViewGroup vg = (ViewGroup) root;
-
-        for (int i = 0; i < vg.getChildCount(); i++) {
-            View child = vg.getChildAt(i);
-            if (child instanceof TextView) {
-                String txt = ((TextView) child).getText().toString();
-                if (isPlaylistSubtitleClue(txt)) {
-                    String nearbyTitle = findNearbyTitleText(vg, i);
-                    if (nearbyTitle != null) return nearbyTitle;
-                }
-            } else if (child instanceof ViewGroup) {
-                String res = searchPlaylistTitleInViewGroup(child);
-                if (res != null) return res;
-            }
-        }
-        return null;
-    }
-
-    private static boolean isPlaylistSubtitleClue(String txt) {
-        if (txt == null || txt.isEmpty()) return false;
-        String l = txt.toLowerCase(Locale.US);
-        boolean hasDot = l.contains("•") || l.contains("·");
-        boolean hasKeywords = l.contains("private") || l.contains("public") || l.contains("unlisted")
-                || l.contains("tracks") || l.contains("songs") || l.contains("minutes")
-                || l.contains("hours") || l.contains("seconds");
-        return hasDot && hasKeywords;
-    }
-
-    @Nullable
-    private static String findNearbyTitleText(ViewGroup parent, int subtitleIndex) {
-        for (int j = subtitleIndex - 1; j >= Math.max(0, subtitleIndex - 3); j--) {
-            View v = parent.getChildAt(j);
-            if (v instanceof TextView) {
-                String t = ((TextView) v).getText().toString().trim();
-                if (!t.isEmpty() && !isPlaylistSubtitleClue(t) && t.length() < 90) {
-                    return t;
-                }
-            }
-        }
-        return null;
-    }
-
     public static void showSavedPlaylistsDialog(Context context) {
         AskMusicMemoryStore store = new AskMusicMemoryStore(context.getFilesDir());
-        Handler mainHandler = new Handler(Looper.getMainLooper());
 
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -249,8 +184,7 @@ public final class AskMusicToolbar {
                     TextView playBtn = makeMiniBtn(context, "▶ Play", "#7C3AED");
                     playBtn.setOnClickListener(v -> {
                         dlg.dismiss();
-                        Executors.newSingleThreadExecutor().execute(() ->
-                                YouTubeMusicPlayback.playPlaylist(context, rec.plan));
+                        PLAY_EXECUTOR.execute(() -> YouTubeMusicPlayback.playPlaylist(context, rec.plan));
                     });
                     actionsRow.addView(playBtn, weightLp(context, 1f, 0, 5));
 
@@ -264,9 +198,8 @@ public final class AskMusicToolbar {
                     actionsRow.addView(copyBtn, weightLp(context, 1.1f, 0, 5));
 
                     TextView canvasBtn = makeMiniBtn(context, "✦ Canvas", "#251D3A");
-                    canvasBtn.setOnClickListener(v -> {
-                        AskMusicArtworkDialog.show(context, rec.plan.title, rec.plan.description, null);
-                    });
+                    canvasBtn.setOnClickListener(v ->
+                            AskMusicArtworkDialog.show(context, rec.plan.title, rec.plan.description, null));
                     actionsRow.addView(canvasBtn, weightLp(context, 1f, 0, 5));
 
                     TextView delBtn = makeMiniBtn(context, "Delete", "#3B1826");
