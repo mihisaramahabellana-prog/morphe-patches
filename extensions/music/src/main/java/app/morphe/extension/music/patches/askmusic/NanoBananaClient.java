@@ -1,7 +1,6 @@
 package app.morphe.extension.music.patches.askmusic;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.util.Base64;
@@ -30,8 +29,11 @@ public final class NanoBananaClient {
 
     private static final String PREFS_NAME = "ask_music_art_prefs";
     private static final String KEY_HF_TOKEN = "hf_api_token";
+    // Hugging Face official inference router endpoint
     private static final String HF_FLUX_ENDPOINT =
-            "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell";
+            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell";
+    private static final String HF_SD3_ENDPOINT =
+            "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-3.5-large-turbo";
     private static final String AI_HORDE_BASE = "https://aihorde.net/api/v2/generate";
 
     private NanoBananaClient() {}
@@ -64,14 +66,15 @@ public final class NanoBananaClient {
                 String hfToken = getHfToken(context);
                 if (!hfToken.isEmpty()) {
                     callback.onStatus("Generating FLUX.1 artwork via Hugging Face...");
-                    Bitmap hfBmp = tryHuggingFaceFlux(hfToken, safePrompt, callback);
+                    Bitmap hfBmp = tryHuggingFaceRouter(hfToken, safePrompt, callback);
                     if (hfBmp != null) {
                         callback.onSuccess(hfBmp, "FLUX.1 (Hugging Face)");
                         return;
                     }
+                    callback.onStatus("Hugging Face busy, falling back to AI Horde...");
                 }
 
-                // If no HF token or HF rate-limited, fall back to free AI Horde (No key needed)
+                // If no HF token or HF serverless models busy, fall back to free AI Horde
                 callback.onStatus("Connecting to free AI Horde cluster...");
                 Bitmap sdBmp = runAiHordeDiffusion(safePrompt, callback);
                 callback.onSuccess(sdBmp, "AI Horde (SD)");
@@ -82,49 +85,51 @@ public final class NanoBananaClient {
     }
 
     @Nullable
-    private static Bitmap tryHuggingFaceFlux(String token, String prompt, Callback callback) throws Exception {
+    private static Bitmap tryHuggingFaceRouter(String token, String prompt, Callback callback) throws Exception {
         String enhancedPrompt = "1:1 square music album cover art, " + prompt
                 + ", ultra detailed, 8k resolution, professional lighting, award winning photography";
 
         JSONObject body = new JSONObject().put("inputs", enhancedPrompt);
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(HF_FLUX_ENDPOINT).openConnection();
-        try {
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(15_000);
-            conn.setReadTimeout(55_000);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
-            conn.setDoOutput(true);
+        String[] targetEndpoints = { HF_FLUX_ENDPOINT, HF_SD3_ENDPOINT };
 
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-            }
+        for (String endpointUrl : targetEndpoints) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(endpointUrl).openConnection();
+            try {
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(55_000);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Accept", "image/png");
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setDoOutput(true);
 
-            int code = conn.getResponseCode();
-            if (code == 503) {
-                // Model is loading on serverless cold start, wait and retry once
-                callback.onStatus("FLUX model warming up on server (~15s)...");
-                Thread.sleep(15_000L);
-                return tryHuggingFaceFlux(token, prompt, callback);
-            }
-
-            if (code >= 200 && code < 300) {
-                try (InputStream is = conn.getInputStream()) {
-                    return BitmapFactory.decodeStream(is);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
                 }
-            } else {
-                InputStream err = conn.getErrorStream();
-                String errStr = readStream(err);
-                if (code == 401 || code == 403) {
+
+                int code = conn.getResponseCode();
+                if (code == 503) {
+                    callback.onStatus("Model is warming up on server (~15s)...");
+                    Thread.sleep(15_000L);
+                    continue;
+                }
+
+                if (code >= 200 && code < 300) {
+                    try (InputStream is = conn.getInputStream()) {
+                        Bitmap bmp = BitmapFactory.decodeStream(is);
+                        if (bmp != null) return bmp;
+                    }
+                } else if (code == 401 || code == 403) {
+                    InputStream err = conn.getErrorStream();
+                    String errStr = readStream(err);
                     throw new IOException("Invalid Hugging Face token. Tap Key to update.");
                 }
-                // If temporary rate limit, return null to let AI Horde handle it
-                return null;
+            } finally {
+                conn.disconnect();
             }
-        } finally {
-            conn.disconnect();
         }
+        return null;
     }
 
     private static Bitmap runAiHordeDiffusion(String prompt, Callback callback) throws Exception {
@@ -173,7 +178,7 @@ public final class NanoBananaClient {
         }
 
         if (!done) {
-            throw new IOException("AI Horde timed out. Tip: Add free Hugging Face token for 4-second FLUX.1!");
+            throw new IOException("AI Horde timed out. Check connection and try again.");
         }
 
         callback.onStatus("Downloading generated artwork...");
@@ -265,6 +270,10 @@ public final class NanoBananaClient {
         try {
             JSONObject obj = new JSONObject(raw);
             if (obj.has("message")) return obj.optString("message", raw);
+            JSONArray errs = obj.optJSONArray("errors");
+            if (errs != null && errs.length() > 0) {
+                return errs.getJSONObject(0).optString("message", raw);
+            }
         } catch (Exception ignored) {}
         return raw.length() > 140 ? raw.substring(0, 140) + "..." : raw;
     }
