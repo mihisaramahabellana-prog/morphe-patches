@@ -1619,7 +1619,60 @@ Storage
     <string name="morphe_music_smart_downloads_confirm_clear_msg">Pinned and protected songs are kept</string>
     <string name="morphe_music_smart_downloads_clear_btn">Remove</string>
     <string name="morphe_music_smart_downloads_cleared_toast">Songs removed</string>
-
+    <!-- Smart Downloads V4 Dashboard & Smart Taste AI -->
+    <string name="morphe_music_smart_downloads_toolbar_title">Smart downloads</string>
+    <string name="morphe_music_smart_downloads_toolbar_launcher_title">Show toolbar launcher</string>
+    <string name="morphe_music_smart_downloads_toolbar_launcher_summary">Shows a Smart downloads icon to the left of the notifications icon in the top bar</string>
+    <string name="morphe_music_smart_downloads_taste_ai_title">Smart Taste AI recommendations</string>
+    <string name="morphe_music_smart_downloads_taste_ai_summary">Suggests songs matching your listening habits for one-tap downloading</string>
+    <string name="morphe_music_smart_downloads_activity_taste_ai">Smart Taste AI</string>
+    <string name="morphe_music_smart_downloads_v4_status_active">Active</string>
+    <string name="morphe_music_smart_downloads_v4_status_paused">Paused</string>
+    <string name="morphe_music_smart_downloads_v4_hero_title">Smart Downloads</string>
+    <string name="morphe_music_smart_downloads_v4_hero_subtitle">"Your favourite music,
+always ready offline 💜"</string>
+    <string name="morphe_music_smart_downloads_v4_stat_total">Total songs</string>
+    <string name="morphe_music_smart_downloads_v4_stat_cache">Cache used</string>
+    <string name="morphe_music_smart_downloads_v4_stat_pinned">Pinned</string>
+    <string name="morphe_music_smart_downloads_v4_stat_queued">Queued</string>
+    <string name="morphe_music_smart_downloads_v4_stat_mb_format">%s MB</string>
+    <string name="morphe_music_smart_downloads_v4_rec_title">Smart Recommendations</string>
+    <string name="morphe_music_smart_downloads_v4_rec_subtitle">Based on your listening behaviour 💜</string>
+    <string name="morphe_music_smart_downloads_v4_rec_download">Download</string>
+    <string name="morphe_music_smart_downloads_v4_rec_match_format">%s%% ♥</string>
+    <string name="morphe_music_smart_downloads_v4_rec_empty">Play a few songs so Smart Taste AI can learn your taste and suggest tracks</string>
+    <string name="morphe_music_smart_downloads_v4_rec_loading">Finding songs for your taste…</string>
+    <string name="morphe_music_smart_downloads_v4_rec_refresh">Refresh suggestions</string>
+    <string name="morphe_music_smart_downloads_v4_rec_action_reject">Not interested</string>
+    <string name="morphe_music_smart_downloads_v4_rec_action_not_this_type">Not this type / artist</string>
+    <string name="morphe_music_smart_downloads_v4_rec_toast_queued">Added to Smart downloads queue</string>
+    <string name="morphe_music_smart_downloads_v4_rec_toast_rejected">Suggestion hidden</string>
+    <string name="morphe_music_smart_downloads_v4_rec_toast_not_this_type">Got it, we\'ll show less like this</string>
+    <string name="morphe_music_smart_downloads_rec_reason_artist">Inspired by %s</string>
+    <string name="morphe_music_smart_downloads_rec_reason_taste">Matches your listening taste</string>
+    <string name="morphe_music_smart_downloads_rec_reason_local">From your recent plays</string>
+    <string name="morphe_music_smart_downloads_v4_recent_title">Recent Activity</string>
+    <string name="morphe_music_smart_downloads_v4_see_all">See all →</string>
+    <string name="morphe_music_smart_downloads_v4_state_cached">Cached</string>
+    <string name="morphe_music_smart_downloads_v4_state_downloading">Downloading…</string>
+    <string name="morphe_music_smart_downloads_v4_state_failed">Failed</string>
+    <string name="morphe_music_smart_downloads_v4_time_just_now">Just now</string>
+    <string name="morphe_music_smart_downloads_v4_time_min_ago">%sm ago</string>
+    <string name="morphe_music_smart_downloads_v4_time_hr_ago">%sh ago</string>
+    <string name="morphe_music_smart_downloads_v4_time_day_ago">%sd ago</string>
+    <string name="morphe_music_smart_downloads_v4_btn_backup">Backup</string>
+    <string name="morphe_music_smart_downloads_v4_btn_restore">Restore</string>
+    <string name="morphe_music_smart_downloads_v4_menu_sync">Sync offline storage</string>
+    <string name="morphe_music_smart_downloads_v4_menu_refresh_ai">Refresh recommendations</string>
+    <string name="morphe_music_smart_downloads_v4_menu_cleanup">Clean up storage</string>
+    <string name="morphe_music_smart_downloads_v4_menu_reset_taste">Reset Smart Taste profile</string>
+    <string name="morphe_music_smart_downloads_v4_toast_synced">Synced with offline storage</string>
+    <string name="morphe_music_smart_downloads_v4_toast_taste_reset">Smart Taste AI profile reset</string>
+    <string name="morphe_music_smart_downloads_v4_settings_title">Smart Downloads Settings</string>
+    <string name="morphe_music_smart_downloads_v4_enable_prompt_title">Enable Smart Downloads?</string>
+    <string name="morphe_music_smart_downloads_v4_enable_prompt_msg">Smart Downloads is currently paused. Turn it on to start downloading queued songs?</string>
+    <string name="morphe_music_smart_downloads_v4_enable_prompt_yes">Turn on &amp; Download</string>
+  
     <!-- misc.assistant.settingsAssistantPatch -->
     <string name="morphe_settings_assistant_hint">e.g. hide the upgrade button, show lyrics, skip sponsored segments</string>
     <string name="morphe_settings_assistant_offtopic_note">I only find settings to customize and mod the YouTube Music app. Try something like \"hide the upgrade button\" or \"show lyrics\"</string>
