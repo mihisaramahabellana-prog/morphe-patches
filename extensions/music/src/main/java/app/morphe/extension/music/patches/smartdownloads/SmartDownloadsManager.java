@@ -392,9 +392,29 @@ public final class SmartDownloadsManager {
      * Downloads a song with the highest priority.
      */
     public void requestDownload(String videoId) {
-        SmartDownloadTrack track = store.getTrack(videoId);
-        queue(videoId, SmartDownloadTrack.PRIORITY_CRITICAL,
-                track != null ? track.recommendationScore : EXPLICIT_DEFAULT_SCORE);
+        requestDownload(videoId, null, null, SmartDownloadTrack.SOURCE_NORMAL);
+    }
+
+    /**
+     * Downloads a song with the highest priority and optional metadata and source attribution.
+     */
+    public void requestDownload(String videoId, @Nullable String title, @Nullable String artist, String source) {
+        SmartDownloadTrack track = store.markExplicitRequest(
+                videoId, SmartDownloadTrack.PRIORITY_CRITICAL, source, title, artist);
+        worker.enqueue(videoId, SmartDownloadTrack.PRIORITY_CRITICAL,
+                track.recommendationScore > 0 ? track.recommendationScore : EXPLICIT_DEFAULT_SCORE);
+    }
+
+    public void saveRecommendationThumbnail(String videoId, @Nullable Bitmap thumbnail) {
+        if (thumbnail == null || thumbnail.isRecycled()) return;
+        executor.execute(() -> {
+            try {
+                Bitmap scaled = Bitmap.createScaledBitmap(thumbnail, THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX, true);
+                store.saveThumbnail(videoId, scaled);
+            } catch (Exception ex) {
+                Logger.printException(() -> "saveRecommendationThumbnail failure", ex);
+            }
+        });
     }
 
     void onTrackDownloadStarted(String videoId) {
@@ -594,12 +614,29 @@ public final class SmartDownloadsManager {
         return store.isPinned(videoId);
     }
 
+    @Nullable
+    public SmartDownloadTrack getTrack(String videoId) {
+        return store.getTrack(videoId);
+    }
+
     public List<SmartDownloadTrack> getAllTracksSorted() {
         return store.getAllTracksSorted();
     }
 
     public List<SmartDownloadStore.ActivityEvent> getActivityLog() {
         return store.getActivityLog();
+    }
+
+    public int getCachedCount() {
+        return store.getCachedCount();
+    }
+
+    public int getDownloadingCount() {
+        return store.getDownloadingCount();
+    }
+
+    public int getPinnedCount() {
+        return store.getPinnedCount();
     }
 
     public int getPendingCount() {
