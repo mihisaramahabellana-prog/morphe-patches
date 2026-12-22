@@ -228,6 +228,27 @@ public final class SmartDownloadStore {
         saveLocked();
     }
 
+    public synchronized SmartDownloadTrack markExplicitRequest(String videoId, final int priority,
+                                                               String source, @Nullable String title,
+                                                               @Nullable String artist) {
+        ensureLoaded();
+        final long now = System.currentTimeMillis();
+        SmartDownloadTrack track = getOrCreateLocked(videoId, now);
+        if (title != null && !title.isBlank()) track.title = title;
+        if (artist != null && !artist.isBlank()) track.artist = artist;
+        if (source != null && !source.isBlank()) track.source = source;
+        track.isExcluded = false;
+        track.priorityLevel = priority;
+        track.recommendationScore = SmartScoringEngine.computeRecommendationScore(track, now);
+        addActivityLocked("QUALIFIED", videoId, track.displayName(),
+                SmartDownloadTrack.SOURCE_TASTE_AI.equals(track.source)
+                        ? str("morphe_music_smart_downloads_activity_taste_ai")
+                        : str("morphe_music_smart_downloads_activity_score", track.recommendationScore),
+                now);
+        saveLocked();
+        return copyOf(track);
+    }
+
     public synchronized void markDownloading(String videoId, final long nowMs) {
         ensureLoaded();
         SmartDownloadTrack track = getOrCreateLocked(videoId, nowMs);
@@ -341,6 +362,13 @@ public final class SmartDownloadStore {
         ensureLoaded();
         int count = 0;
         for (SmartDownloadTrack t : tracks.values()) if (t.isCached) count++;
+        return count;
+    }
+
+    public synchronized int getDownloadingCount() {
+        ensureLoaded();
+        int count = 0;
+        for (SmartDownloadTrack t : tracks.values()) if (t.isDownloading) count++;
         return count;
     }
 
@@ -587,6 +615,7 @@ public final class SmartDownloadStore {
         copy.priorityLevel = src.priorityLevel;
         copy.retryCount = src.retryCount;
         copy.failureReason = src.failureReason;
+        copy.source = src.source;
         return copy;
     }
 }
