@@ -1630,14 +1630,14 @@ Storage
     <string name="morphe_music_smart_downloads_v4_status_paused">Paused</string>
     <string name="morphe_music_smart_downloads_v4_hero_title">Smart Downloads</string>
     <string name="morphe_music_smart_downloads_v4_hero_subtitle">"Your favourite music,
-always ready offline 💜"</string>
+always ready offline"</string>
     <string name="morphe_music_smart_downloads_v4_stat_total">Total songs</string>
     <string name="morphe_music_smart_downloads_v4_stat_cache">Cache used</string>
     <string name="morphe_music_smart_downloads_v4_stat_pinned">Pinned</string>
     <string name="morphe_music_smart_downloads_v4_stat_queued">Queued</string>
     <string name="morphe_music_smart_downloads_v4_stat_mb_format">%s MB</string>
     <string name="morphe_music_smart_downloads_v4_rec_title">Smart Recommendations</string>
-    <string name="morphe_music_smart_downloads_v4_rec_subtitle">Based on your listening behaviour 💜</string>
+    <string name="morphe_music_smart_downloads_v4_rec_subtitle">Based on your listening behaviour </string>
     <string name="morphe_music_smart_downloads_v4_rec_download">Download</string>
     <string name="morphe_music_smart_downloads_v4_rec_match_format">%s%% ♥</string>
     <string name="morphe_music_smart_downloads_v4_rec_empty">Play a few songs so Smart Taste AI can learn your taste and suggest tracks</string>
