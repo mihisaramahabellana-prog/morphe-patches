@@ -223,7 +223,10 @@ public final class SmartDownloadsDashboard {
         statusPill = new LinearLayout(activity);
         statusPill.setGravity(Gravity.CENTER_VERTICAL);
         statusPill.setPadding(Dim.dp(10), Dim.dp(4), Dim.dp(12), Dim.dp(4));
-        statusPill.setOnClickListener(v -> { Settings.SMART_DOWNLOADS.save(!Settings.SMART_DOWNLOADS.get()); refreshDashboard(false); });
+        statusPill.setOnClickListener(v -> {
+            controller.setSmartDownloadsEnabled(!Settings.SMART_DOWNLOADS.get());
+            refreshDashboard(false);
+        });
 
         statusDot = new View(activity);
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(Dim.dp(7), Dim.dp(7));
@@ -665,12 +668,12 @@ public final class SmartDownloadsDashboard {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(Dim.dp(4), Dim.dp(4), Dim.dp(4), Dim.dp(4));
-        panel.addView(toggle(str("morphe_music_smart_downloads_title"), Settings.SMART_DOWNLOADS));
-        panel.addView(toggle(str("morphe_music_smart_downloads_toolbar_launcher_title"), Settings.SMART_DOWNLOADS_TOOLBAR_LAUNCHER));
-        panel.addView(toggle(str("morphe_music_smart_downloads_taste_ai_title"), Settings.SMART_DOWNLOADS_TASTE_AI));
-        panel.addView(toggle(str("morphe_music_smart_downloads_wifi_only_title"), Settings.SMART_DOWNLOADS_WIFI_ONLY));
-        panel.addView(toggle(str("morphe_music_smart_downloads_like_boost_title"), Settings.SMART_DOWNLOADS_LIKE_BOOST));
-        panel.addView(toggle(str("morphe_music_smart_downloads_battery_guard_title"), Settings.SMART_DOWNLOADS_BATTERY_GUARD));
+        panel.addView(toggle(str("morphe_music_smart_downloads_title"), Settings.SMART_DOWNLOADS, true));
+        panel.addView(toggle(str("morphe_music_smart_downloads_toolbar_launcher_title"), Settings.SMART_DOWNLOADS_TOOLBAR_LAUNCHER, false));
+        panel.addView(toggle(str("morphe_music_smart_downloads_taste_ai_title"), Settings.SMART_DOWNLOADS_TASTE_AI, false));
+        panel.addView(toggle(str("morphe_music_smart_downloads_wifi_only_title"), Settings.SMART_DOWNLOADS_WIFI_ONLY, false));
+        panel.addView(toggle(str("morphe_music_smart_downloads_like_boost_title"), Settings.SMART_DOWNLOADS_LIKE_BOOST, false));
+        panel.addView(toggle(str("morphe_music_smart_downloads_battery_guard_title"), Settings.SMART_DOWNLOADS_BATTERY_GUARD, false));
 
         new CustomDialog.Builder(activity)
                 .setTitle(str("morphe_music_smart_downloads_v4_settings_title"))
@@ -681,14 +684,17 @@ public final class SmartDownloadsDashboard {
                 .show();
     }
 
-    private View toggle(String label, BooleanSetting setting) {
+    private View toggle(String label, BooleanSetting setting, boolean isMaster) {
         CheckBox cb = new CheckBox(activity);
         cb.setText(label);
         cb.setTextColor(TEXT_PRIMARY);
         cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         cb.setChecked(setting.get());
         cb.setPadding(Dim.dp(4), Dim.dp(8), Dim.dp(4), Dim.dp(8));
-        cb.setOnCheckedChangeListener((b, c) -> setting.save(c));
+        cb.setOnCheckedChangeListener((b, c) -> {
+            if (isMaster) controller.setSmartDownloadsEnabled(c);
+            else setting.save(c);
+        });
         return cb;
     }
 
