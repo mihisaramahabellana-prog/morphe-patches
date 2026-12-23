@@ -23,6 +23,9 @@ public final class SmartDownloadTrack {
     public static final int PRIORITY_HIGH = 2;
     public static final int PRIORITY_CRITICAL = 3;
 
+    public static final String SOURCE_NORMAL = "NORMAL";
+    public static final String SOURCE_TASTE_AI = "TASTE_AI";
+
     public final String videoId;
     public String title = "";
     public String artist = "";
@@ -43,6 +46,7 @@ public final class SmartDownloadTrack {
     public int priorityLevel = PRIORITY_NORMAL;
     public int retryCount;
     public String failureReason = "";
+    public String source = SOURCE_NORMAL;
 
     public SmartDownloadTrack(String videoId) {
         this.videoId = videoId;
@@ -88,6 +92,7 @@ public final class SmartDownloadTrack {
         obj.put("priorityLevel", priorityLevel);
         obj.put("retryCount", retryCount);
         obj.put("failureReason", failureReason);
+        obj.put("source", source);
         return obj;
     }
 
@@ -112,6 +117,7 @@ public final class SmartDownloadTrack {
         track.priorityLevel = obj.optInt("priorityLevel", PRIORITY_NORMAL);
         track.retryCount = obj.optInt("retryCount", 0);
         track.failureReason = obj.optString("failureReason", "");
+        track.source = obj.optString("source", SOURCE_NORMAL);
         return track;
     }
 }
