@@ -23,10 +23,12 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import app.morphe.extension.music.settings.Settings;
@@ -112,6 +114,7 @@ public final class SmartRecommendationEngine {
         }
 
         Map<String, SmartRecommendation> merged = new LinkedHashMap<>();
+        Set<String> seenTitleKeys = new HashSet<>();
 
         // 1. Fetch related candidates from YouTube Music WEB_REMIX next endpoint using top seed tracks.
         int seedsChecked = 0;
@@ -124,6 +127,9 @@ public final class SmartRecommendationEngine {
             for (RawCandidate raw : related) {
                 if (merged.containsKey(raw.videoId)) continue;
                 if (!isEligible(raw.videoId, manager)) continue;
+
+                String titleKey = normalizeTitleKey(raw.title);
+                if (!titleKey.isEmpty() && !seenTitleKeys.add(titleKey)) continue;
 
                 int score = computeMatchScore(raw.title, raw.artist, seed.artist, profile);
                 String seedDisplay = !seed.artist.isBlank()
@@ -145,6 +151,9 @@ public final class SmartRecommendationEngine {
             if (!isEligible(track.videoId, manager)) continue;
             if (track.title.isBlank()) continue;
 
+            String titleKey = normalizeTitleKey(track.title);
+            if (!titleKey.isEmpty() && !seenTitleKeys.add(titleKey)) continue;
+
             int score = computeMatchScore(track.title, track.artist, track.artist, profile);
             String primaryArtist = SmartTasteAnalyzer.extractPrimaryArtist(track.artist);
             String reason = primaryArtist.isEmpty()
@@ -165,6 +174,14 @@ public final class SmartRecommendationEngine {
         cachedRecommendations = Collections.unmodifiableList(ranked);
         lastFetchMs = now;
         return cachedRecommendations;
+    }
+
+    private static String normalizeTitleKey(String title) {
+        String cleaned = title
+                .replaceAll("(?i)\\s*[(\\[](?:from|official|video|audio|lyrics|hd|4k|full).*?[)\\]]", "")
+                .replaceAll("[^\\p{L}\\p{Nd}]+", "")
+                .toLowerCase(Locale.ROOT);
+        return cleaned;
     }
 
     public void acceptRecommendation(SmartDownloadsManager manager,
