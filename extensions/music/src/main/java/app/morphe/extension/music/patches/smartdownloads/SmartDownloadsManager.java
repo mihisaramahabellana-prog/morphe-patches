@@ -11,6 +11,7 @@ import static app.morphe.extension.shared.StringRef.str;
 
 import android.graphics.Bitmap;
 import android.media.MediaMetadata;
+import android.os.StatFs;
 import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
@@ -405,6 +406,23 @@ public final class SmartDownloadsManager {
                 track.recommendationScore > 0 ? track.recommendationScore : EXPLICIT_DEFAULT_SCORE);
     }
 
+    public void removeFromQueue(String videoId) {
+        worker.removeFromQueue(videoId);
+    }
+
+    public boolean cancelActiveDownload(String videoId) {
+        worker.removeFromQueue(videoId);
+        SmartDownloadTrack track = store.getTrack(videoId);
+        if (track != null && track.isDownloading) {
+            if (SmartDownloadsPatch.canRemoveTracks()) {
+                SmartDownloadsPatch.removeTrack(videoId);
+            }
+            store.markEvicted(videoId, str("morphe_music_smart_downloads_v4_reason_cancelled"));
+            return true;
+        }
+        return false;
+    }
+
     public void saveRecommendationThumbnail(String videoId, @Nullable Bitmap thumbnail) {
         if (thumbnail == null || thumbnail.isRecycled()) return;
         executor.execute(() -> {
@@ -658,6 +676,10 @@ public final class SmartDownloadsManager {
 
     public long getAvailableDeviceBytes() {
         return SmartDownloadWorker.getAvailableDeviceBytes();
+    }
+
+    public long getTotalDeviceBytes() {
+        return new StatFs(Utils.getContext().getFilesDir().getAbsolutePath()).getTotalBytes();
     }
 
     @Nullable
