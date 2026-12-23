@@ -42,10 +42,6 @@ public final class SmartDownloadWorker {
     private static final int MIN_BATTERY_PERCENT = 15;
     private static final long MIN_DEVICE_FREE_BYTES = 500L * 1024 * 1024;
     private static final int MAX_ATTEMPTS = 3;
-    /**
-     * Delays of the checks if the app finished a download. If it's not finished after the last check,
-     * the song stays downloading and the next maintenance finds it once the app finished it.
-     */
     private static final long[] VERIFY_DELAYS_SECONDS = {5, 10, 15, 25, 35, 45};
 
     private static final Comparator<QueueItem> QUEUE_ORDER = Comparator
@@ -71,9 +67,6 @@ public final class SmartDownloadWorker {
     private final List<QueueItem> queue = new ArrayList<>();
     private final SmartDownloadsManager manager;
     private final ScheduledExecutorService executor;
-    /**
-     * If the next download is scheduled. Only used on the thread of the executor.
-     */
     private boolean scheduled;
 
     SmartDownloadWorker(SmartDownloadsManager manager, ScheduledExecutorService executor) {
@@ -94,6 +87,12 @@ public final class SmartDownloadWorker {
             queue.sort(QUEUE_ORDER);
         }
         executor.execute(() -> scheduleNext(INITIAL_DISPATCH_DELAY_MS));
+    }
+
+    void resumeIfNeeded() {
+        if (getPendingCount() > 0 && Settings.SMART_DOWNLOADS.get()) {
+            executor.execute(() -> scheduleNext(INITIAL_DISPATCH_DELAY_MS));
+        }
     }
 
     void reprioritize(SmartDownloadStore store, int playThreshold) {
@@ -143,7 +142,7 @@ public final class SmartDownloadWorker {
     }
 
     private void scheduleNext(long delayMs) {
-        if (scheduled || getPendingCount() == 0) return;
+        if (scheduled || getPendingCount() == 0 || !Settings.SMART_DOWNLOADS.get()) return;
         scheduled = true;
         executor.schedule(this::processNext, delayMs, TimeUnit.MILLISECONDS);
     }
@@ -227,7 +226,6 @@ public final class SmartDownloadWorker {
 
     private static boolean isBatteryLow() {
         BatteryManager battery = Utils.getContext().getSystemService(BatteryManager.class);
-        // The capacity is not a positive number if the device does not report it.
         final int percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         return !battery.isCharging() && percent > 0 && percent < MIN_BATTERY_PERCENT;
     }
