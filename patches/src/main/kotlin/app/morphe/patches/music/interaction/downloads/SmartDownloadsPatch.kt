@@ -40,8 +40,10 @@ private const val MENU_ITEM_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsMenuItem;"
 private const val TOOLBAR_BUTTON_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsToolbarButton;"
+private const val COMMAND_RESOLVERS_CLASS =
+    "Lapp/morphe/extension/music/shared/CommandResolvers;"
 private const val COMMAND_RESOLVER =
-    $$"Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch$CommandResolver;"
+    $$"Lapp/morphe/extension/music/shared/CommandResolvers$CommandResolver;"
 private const val TRACK_REMOVER =
     $$"Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch$TrackRemover;"
 
@@ -141,17 +143,17 @@ val smartDownloadsPatch = patch(
             )
         }
 
-        // The resolver of the offline video endpoint is created with the first offline command,
-        // so the first download is resolved by the command resolver of the app.
+        // Captures the app's CommandResolver via shared CommandResolvers.
         ResolveCommandFingerprint.let {
-            val resolveMethod = it.method
-
-            it.addSerializedCommandResolver(COMMAND_RESOLVER, "patch_resolveCommand")
-
-            resolveMethod.addInstruction(
-                0,
-                "invoke-static { p0 }, $EXTENSION_CLASS->setCommandResolver($COMMAND_RESOLVER)V"
-            )
+            if (!it.classDef.interfaces.contains(COMMAND_RESOLVER)
+                && it.classDef.methods.none { m -> m.name == "patch_resolveCommand" }
+            ) {
+                it.addSerializedCommandResolver(COMMAND_RESOLVER, "patch_resolveCommand")
+                it.method.addInstruction(
+                    0,
+                    "invoke-static { p0 }, $COMMAND_RESOLVERS_CLASS->setCommandResolver($COMMAND_RESOLVER)V"
+                )
+            }
         }
 
         // Removes downloads without the confirmation the offline video endpoint asks for.
