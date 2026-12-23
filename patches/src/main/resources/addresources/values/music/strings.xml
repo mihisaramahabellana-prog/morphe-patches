@@ -1717,7 +1717,10 @@ always ready offline"</string>
     <string name="morphe_music_smart_downloads_v4_listening_eligible">Eligible for download</string>
     <string name="morphe_music_smart_downloads_v4_listening_needs_one_play">Needs 1 more play</string>
     <string name="morphe_music_smart_downloads_v4_listening_needs_plays">Needs %s more plays</string>
-    
+    <string name="morphe_music_smart_downloads_v4_toast_cleared_unplayed">Cleared %s skipped songs</string>
+    <string name="morphe_music_smart_downloads_v4_queue_clear_unplayed">Clear 0/3</string>
+    <string name="morphe_music_smart_downloads_v4_listening_opened_today">Opened • Clears tonight</string>
+   
     <!-- misc.assistant.settingsAssistantPatch -->
     <string name="morphe_settings_assistant_hint">e.g. hide the upgrade button, show lyrics, skip sponsored segments</string>
     <string name="morphe_settings_assistant_offtopic_note">I only find settings to customize and mod the YouTube Music app. Try something like \"hide the upgrade button\" or \"show lyrics\"</string>
