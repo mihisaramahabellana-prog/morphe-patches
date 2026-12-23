@@ -306,7 +306,7 @@ public class Settings extends SharedYouTubeSettings {
     }
 
     public static WordHighlightMode wordHighlightMode() {
-        String mode = wordAnimationMode();
+        final String mode = wordAnimationMode();
         return switch (mode) {
             case WORD_ANIM_SMOOTH -> WordHighlightMode.SMOOTH;
             case WORD_ANIM_CHARACTER -> WordHighlightMode.CHARACTER;
@@ -672,7 +672,9 @@ public class Settings extends SharedYouTubeSettings {
     public static final BooleanSetting SMART_DOWNLOADS_WIFI_ONLY = new BooleanSetting("morphe_music_smart_downloads_wifi_only", TRUE, parent(SMART_DOWNLOADS));
     public static final BooleanSetting SMART_DOWNLOADS_LIKE_BOOST = new BooleanSetting("morphe_music_smart_downloads_like_boost", TRUE, parent(SMART_DOWNLOADS));
     public static final BooleanSetting SMART_DOWNLOADS_BATTERY_GUARD = new BooleanSetting("morphe_music_smart_downloads_battery_guard", TRUE, parent(SMART_DOWNLOADS));
-
+    public static final BooleanSetting SMART_DOWNLOADS_TOOLBAR_LAUNCHER = new BooleanSetting("morphe_music_smart_downloads_toolbar_launcher", TRUE);
+    public static final BooleanSetting SMART_DOWNLOADS_TASTE_AI = new BooleanSetting("morphe_music_smart_downloads_taste_ai", TRUE);
+  
     // Ask Music
     public static final BooleanSetting ASK_MUSIC_ENABLED = new BooleanSetting("morphe_music_ask_music_enabled", FALSE, true);
     public static final IntegerSetting ASK_MUSIC_TRACK_COUNT = new IntegerSetting("morphe_music_ask_music_track_count", 15, parent(ASK_MUSIC_ENABLED));
@@ -849,7 +851,7 @@ public class Settings extends SharedYouTubeSettings {
         if (LYRICS_QUICKLRC_ENABLED.isSetToDefault()) {
             return;
         }
-        String key = LYRICS_TRANSCRIBE_KEY.get();
+        final String key = LYRICS_TRANSCRIBE_KEY.get();
         if (key != null && !key.trim().isEmpty()) {
             LYRICS_QUICKLRC_ENABLED.save(true);
         }
@@ -893,11 +895,11 @@ public class Settings extends SharedYouTubeSettings {
         if (LYRICS_SOURCE.isSetToDefault()) {
             return;
         }
-        String order = LYRICS_SOURCE.get();
+        final String order = LYRICS_SOURCE.get();
         if (!order.contains("BiniLyrics") && !order.contains("RMM")) {
             return;
         }
-        String migrated = order.replace("BiniLyrics", "LyricsPlus")
+        final String migrated = order.replace("BiniLyrics", "LyricsPlus")
                 .replace("RMM", "SpicyLyrics");
         if (migrated.equals(DEFAULT_LYRICS_ORDER)) {
             LYRICS_SOURCE.resetToDefault();
