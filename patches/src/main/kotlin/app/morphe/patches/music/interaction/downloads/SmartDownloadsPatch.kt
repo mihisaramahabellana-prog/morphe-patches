@@ -11,16 +11,17 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
-import app.morphe.patches.music.misc.command.commandResolverHookPatch
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
+import app.morphe.patches.music.misc.toolbar.addToolbarButton
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.music.video.information.musicVideoInformationPatch
 import app.morphe.patches.music.video.information.musicVideoTimeHook
 import app.morphe.patches.shared.layout.returnyoutubedislike.EndpointServiceNameFingerprint
 import app.morphe.patches.shared.layout.returnyoutubedislike.LikeEndpointParserFingerprint
 import app.morphe.patches.shared.layout.returnyoutubedislike.RequestParameterCheckFingerprint
+import app.morphe.patches.shared.misc.fix.proto.addSerializedCommandResolver
 import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
 import app.morphe.patches.shared.misc.mediasession.addSetMetadataHook
 import app.morphe.patches.shared.misc.mediasession.mediaSessionHookPatch
@@ -30,13 +31,17 @@ import app.morphe.patches.shared.misc.settings.preference.PreferenceCategory
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
-import app.morphe.patches.shared.misc.settings.preference.seekBarPreference
+import app.morphe.patches.youtube.interaction.downloads.ResolveCommandFingerprint
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch;"
 private const val MENU_ITEM_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsMenuItem;"
+private const val TOOLBAR_BUTTON_CLASS =
+    "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsToolbarButton;"
+private const val COMMAND_RESOLVER =
+    $$"Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch$CommandResolver;"
 private const val TRACK_REMOVER =
     $$"Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch$TrackRemover;"
 
@@ -50,6 +55,8 @@ private val smartDownloadsResourcePatch = patch {
                 sorting = Sorting.UNSORTED,
                 preferences = setOf(
                     SwitchPreference("morphe_music_smart_downloads", summary = true),
+                    SwitchPreference("morphe_music_smart_downloads_toolbar_launcher", summary = true),
+                    SwitchPreference("morphe_music_smart_downloads_taste_ai", summary = true),
                     NonInteractivePreference(
                         key = "morphe_music_smart_downloads_status",
                         tag = "app.morphe.extension.music.settings.preference.SmartDownloadsStatusPreference",
@@ -63,8 +70,16 @@ private val smartDownloadsResourcePatch = patch {
                         key = "morphe_music_smart_downloads_storage_category",
                         sorting = Sorting.UNSORTED,
                         preferences = setOf(
-                            seekBarPreference("morphe_music_smart_downloads_max_songs", selectable = true),
-                            seekBarPreference("morphe_music_smart_downloads_max_storage", selectable = true),
+                            NonInteractivePreference(
+                                key = "morphe_music_smart_downloads_max_songs",
+                                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
+                                selectable = true
+                            ),
+                            NonInteractivePreference(
+                                key = "morphe_music_smart_downloads_max_storage",
+                                tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
+                                selectable = true
+                            ),
                             ListPreference("morphe_music_smart_downloads_storage_mode"),
                             ListPreference("morphe_music_smart_downloads_cleanup_mode"),
                             ListPreference("morphe_music_smart_downloads_inactivity_days"),
@@ -90,9 +105,6 @@ val smartDownloadsPatch = patch(
     dependsOn(
         smartDownloadsResourcePatch,
         downloadsPatch,
-        // The resolver of the offline video endpoint is created with the first offline command,
-        // so the first download is resolved by the command resolver of the app.
-        commandResolverHookPatch,
         sharedExtensionPatch,
         settingsPatch,
         musicVideoInformationPatch,
@@ -129,6 +141,19 @@ val smartDownloadsPatch = patch(
             )
         }
 
+        // The resolver of the offline video endpoint is created with the first offline command,
+        // so the first download is resolved by the command resolver of the app.
+        ResolveCommandFingerprint.let {
+            val resolveMethod = it.method
+
+            it.addSerializedCommandResolver(COMMAND_RESOLVER, "patch_resolveCommand")
+
+            resolveMethod.addInstruction(
+                0,
+                "invoke-static { p0 }, $EXTENSION_CLASS->setCommandResolver($COMMAND_RESOLVER)V"
+            )
+        }
+
         // Removes downloads without the confirmation the offline video endpoint asks for.
         MusicRemoveOfflineTrackFingerprint.let {
             it.classDef.addPatchInterface(TRACK_REMOVER, "patch_removeTrack", it.method)
@@ -143,5 +168,12 @@ val smartDownloadsPatch = patch(
 
         // Pin item of the song menus.
         addMenuBottomSheetItems(MENU_ITEM_CLASS, "SmartDownloads")
+
+        // Top app bar launcher icon (positioned to the left of the notification icon).
+        addToolbarButton(
+            menuItemId = "morphe_music_smart_downloads_toolbar_button",
+            titleString = "morphe_music_smart_downloads_toolbar_title",
+            extensionMethod = "$TOOLBAR_BUTTON_CLASS->onMenuCreated(Landroid/view/Menu;)V"
+        )
     }
 }
