@@ -30,7 +30,9 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
 
     @Override
     protected void onSmartDownloadsEnabled() {
-        setSummary(SmartDownloadsManager.getInstance().getStatusSummary());
+        SmartDownloadsManager manager = SmartDownloadsManager.getInstance();
+        manager.resumePendingQueue();
+        setSummary(manager.getStatusSummary());
     }
 
     @Override
@@ -40,9 +42,7 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
         setSummary(manager.getStatusSummary());
 
         Activity activity = unwrapActivity(getContext());
-        if (activity == null) {
-            activity = Utils.getActivity();
-        }
+        if (activity == null) activity = Utils.getActivity();
         if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
             SmartDownloadsDashboard.show(activity);
         }
@@ -51,9 +51,7 @@ public class SmartDownloadsStatusPreference extends SmartDownloadsPreference {
     @Nullable
     private static Activity unwrapActivity(@Nullable Context context) {
         while (context instanceof ContextWrapper wrapper) {
-            if (context instanceof Activity activity) {
-                return activity;
-            }
+            if (context instanceof Activity activity) return activity;
             context = wrapper.getBaseContext();
         }
         return null;
