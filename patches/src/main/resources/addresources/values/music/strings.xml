@@ -1677,6 +1677,7 @@ always ready offline"</string>
     <string name="morphe_music_smart_downloads_v4_play_failed">Could not open song in YouTube Music</string>
     <string name="morphe_music_smart_downloads_v4_toast_dequeued">Removed from queue</string>
     <string name="morphe_music_smart_downloads_v4_toast_cancelled">Download cancelled</string>
+    <string name="morphe_music_smart_downloads_v4_cancel_unavailable">Download is no longer active or cannot be cancelled</string>
     <string name="morphe_music_smart_downloads_v4_lib_title">Downloaded Music Library</string>
     <string name="morphe_music_smart_downloads_v4_lib_subtitle">%1$s / %2$s downloaded songs</string>
     <string name="morphe_music_smart_downloads_v4_lib_sort_title">Title</string>
