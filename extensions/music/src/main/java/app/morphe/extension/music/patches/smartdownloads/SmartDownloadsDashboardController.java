@@ -128,6 +128,11 @@ public final class SmartDownloadsDashboardController {
         });
     }
 
+    public void setSmartDownloadsEnabled(boolean enabled) {
+        Settings.SMART_DOWNLOADS.save(enabled);
+        if (enabled) manager.resumePendingQueue();
+    }
+
     public void loadState(String query, boolean syncStorage, Consumer<DashboardState> callback) {
         runAsync(() -> {
             if (syncStorage) {
@@ -334,7 +339,12 @@ public final class SmartDownloadsDashboardController {
     }
 
     public void cancelActiveDownload(String videoId, Runnable onDone) {
-        runAsync(() -> { manager.cancelActiveDownload(videoId); finishWithToast(str("morphe_music_smart_downloads_v4_toast_cancelled"), onDone); });
+        runAsync(() -> {
+            boolean cancelled = manager.cancelActiveDownload(videoId);
+            finishWithToast(str(cancelled
+                    ? "morphe_music_smart_downloads_v4_toast_cancelled"
+                    : "morphe_music_smart_downloads_v4_cancel_unavailable"), onDone);
+        });
     }
 
     public void clearUnplayedOpened(Runnable onDone) {
@@ -354,7 +364,7 @@ public final class SmartDownloadsDashboardController {
                     .setTitle(str("morphe_music_smart_downloads_v4_enable_prompt_title"))
                     .setMessage(str("morphe_music_smart_downloads_v4_enable_prompt_msg"))
                     .setOkButton(str("morphe_music_smart_downloads_v4_enable_prompt_yes"), () -> {
-                        Settings.SMART_DOWNLOADS.save(true);
+                        setSmartDownloadsEnabled(true);
                         performAccept(rec, onDone);
                     })
                     .setCancelButton()
