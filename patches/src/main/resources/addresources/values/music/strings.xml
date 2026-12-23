@@ -1672,7 +1672,52 @@ always ready offline 💜"</string>
     <string name="morphe_music_smart_downloads_v4_enable_prompt_title">Enable Smart Downloads?</string>
     <string name="morphe_music_smart_downloads_v4_enable_prompt_msg">Smart Downloads is currently paused. Turn it on to start downloading queued songs?</string>
     <string name="morphe_music_smart_downloads_v4_enable_prompt_yes">Turn on &amp; Download</string>
-  
+    <!-- Smart Downloads V4 Card Sub-Screens -->
+    <string name="morphe_music_smart_downloads_v4_reason_cancelled">Download cancelled by you</string>
+    <string name="morphe_music_smart_downloads_v4_play_failed">Could not open song in YouTube Music</string>
+    <string name="morphe_music_smart_downloads_v4_toast_dequeued">Removed from queue</string>
+    <string name="morphe_music_smart_downloads_v4_toast_cancelled">Download cancelled</string>
+    <string name="morphe_music_smart_downloads_v4_lib_title">Downloaded Music Library</string>
+    <string name="morphe_music_smart_downloads_v4_lib_subtitle">%1$s / %2$s downloaded songs</string>
+    <string name="morphe_music_smart_downloads_v4_lib_sort_title">Title</string>
+    <string name="morphe_music_smart_downloads_v4_lib_sort_artist">Artist</string>
+    <string name="morphe_music_smart_downloads_v4_lib_sort_recent">Recent</string>
+    <string name="morphe_music_smart_downloads_v4_lib_sort_size">Size</string>
+    <string name="morphe_music_smart_downloads_v4_lib_empty">No downloaded songs in Smart Downloads yet</string>
+    <string name="morphe_music_smart_downloads_v4_action_play">Play</string>
+    <string name="morphe_music_smart_downloads_v4_storage_title">Smart Downloads Storage</string>
+    <string name="morphe_music_smart_downloads_v4_storage_files_header">Downloaded Music Storage Details</string>
+    <string name="morphe_music_smart_downloads_v4_storage_budget_format">%1$s of %2$s budget</string>
+    <string name="morphe_music_smart_downloads_v4_storage_smart_cache">Smart Downloads Cache</string>
+    <string name="morphe_music_smart_downloads_v4_storage_used_device">Used Device Storage</string>
+    <string name="morphe_music_smart_downloads_v4_storage_free_device">Free Device Storage</string>
+    <string name="morphe_music_smart_downloads_v4_storage_total_device">Total Device Storage</string>
+    <string name="morphe_music_smart_downloads_v4_pinned_title">Pinned Songs</string>
+    <string name="morphe_music_smart_downloads_v4_pinned_add">+ Pin songs</string>
+    <string name="morphe_music_smart_downloads_v4_pinned_subtitle">Protected from automatic cleanup</string>
+    <string name="morphe_music_smart_downloads_v4_pinned_empty">No pinned songs yet. Pin songs to keep them offline permanently</string>
+    <string name="morphe_music_smart_downloads_v4_pinned_pick_title">Select songs to pin</string>
+    <string name="morphe_music_smart_downloads_v4_queue_title">Queue Management</string>
+    <string name="morphe_music_smart_downloads_v4_queue_sec_downloading">Downloading</string>
+    <string name="morphe_music_smart_downloads_v4_queue_none_downloading">No active downloads right now</string>
+    <string name="morphe_music_smart_downloads_v4_queue_sec_waiting">Waiting</string>
+    <string name="morphe_music_smart_downloads_v4_queue_none_waiting">Download queue is empty</string>
+    <string name="morphe_music_smart_downloads_v4_queue_sec_listening">Listening Activity</string>
+    <string name="morphe_music_smart_downloads_v4_queue_none_listening">No recent listening activity yet</string>
+    <string name="morphe_music_smart_downloads_v4_queue_progress_active">In progress</string>
+    <string name="morphe_music_smart_downloads_v4_queue_cancel">Cancel</string>
+    <string name="morphe_music_smart_downloads_v4_queue_pos_format">#%s in queue</string>
+    <string name="morphe_music_smart_downloads_v4_queue_remove">Remove</string>
+    <string name="morphe_music_smart_downloads_v4_queue_waiting_paused">Paused (Smart Downloads off)</string>
+    <string name="morphe_music_smart_downloads_v4_queue_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="morphe_music_smart_downloads_v4_queue_waiting_battery">Paused (low battery)</string>
+    <string name="morphe_music_smart_downloads_v4_queue_waiting_space">Waiting (low storage)</string>
+    <string name="morphe_music_smart_downloads_v4_queue_waiting_ready">Waiting in queue</string>
+    <string name="morphe_music_smart_downloads_v4_listening_excluded">Excluded</string>
+    <string name="morphe_music_smart_downloads_v4_listening_eligible">Eligible for download</string>
+    <string name="morphe_music_smart_downloads_v4_listening_needs_one_play">Needs 1 more play</string>
+    <string name="morphe_music_smart_downloads_v4_listening_needs_plays">Needs %s more plays</string>
+    
     <!-- misc.assistant.settingsAssistantPatch -->
     <string name="morphe_settings_assistant_hint">e.g. hide the upgrade button, show lyrics, skip sponsored segments</string>
     <string name="morphe_settings_assistant_offtopic_note">I only find settings to customize and mod the YouTube Music app. Try something like \"hide the upgrade button\" or \"show lyrics\"</string>
