@@ -27,18 +27,14 @@ import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 
 /**
- * Persists Smart Taste AI feedback separately from {@link SmartDownloadStore}
- * so existing Smart Downloads data and backups remain untouched.
+ * Persists Smart Taste AI feedback separately from {@link SmartDownloadStore}.
  */
 public final class SmartRecommendationFeedback {
 
     private static final String DIR_NAME = "SmartDownloads";
     private static final String FEEDBACK_FILE = "taste_feedback.json";
-
     private static final double ACCEPT_BOOST = 0.25;
     private static final double NOT_THIS_TYPE_PENALTY = -0.60;
-    private static final double MIN_ARTIST_BIAS = -0.85;
-    private static final double MAX_ARTIST_BIAS = 1.50;
 
     private final Set<String> rejectedVideoIds = new HashSet<>();
     private final Set<String> acceptedVideoIds = new HashSet<>();
@@ -54,20 +50,8 @@ public final class SmartRecommendationFeedback {
             String raw = new String(file.readFully(), StandardCharsets.UTF_8);
             if (raw.isBlank()) return;
             JSONObject root = new JSONObject(raw);
-            JSONArray rejected = root.optJSONArray("rejected");
-            if (rejected != null) {
-                for (int i = 0; i < rejected.length(); i++) {
-                    String id = rejected.optString(i, "");
-                    if (!id.isEmpty()) rejectedVideoIds.add(id);
-                }
-            }
-            JSONArray accepted = root.optJSONArray("accepted");
-            if (accepted != null) {
-                for (int i = 0; i < accepted.length(); i++) {
-                    String id = accepted.optString(i, "");
-                    if (!id.isEmpty()) acceptedVideoIds.add(id);
-                }
-            }
+            readSet(root.optJSONArray("rejected"), rejectedVideoIds);
+            readSet(root.optJSONArray("accepted"), acceptedVideoIds);
             JSONObject biasObj = root.optJSONObject("artistBias");
             if (biasObj != null) {
                 Iterator<String> keys = biasObj.keys();
@@ -81,15 +65,8 @@ public final class SmartRecommendationFeedback {
         }
     }
 
-    public synchronized boolean isRejected(String videoId) {
-        ensureLoaded();
-        return rejectedVideoIds.contains(videoId);
-    }
-
-    public synchronized boolean isAccepted(String videoId) {
-        ensureLoaded();
-        return acceptedVideoIds.contains(videoId);
-    }
+    public synchronized boolean isRejected(String videoId) { ensureLoaded(); return rejectedVideoIds.contains(videoId); }
+    public synchronized boolean isAccepted(String videoId) { ensureLoaded(); return acceptedVideoIds.contains(videoId); }
 
     public synchronized double getArtistBias(@Nullable String artist) {
         ensureLoaded();
@@ -129,13 +106,18 @@ public final class SmartRecommendationFeedback {
     private void adjustArtistBiasLocked(@Nullable String artist, double delta) {
         if (artist == null || artist.isBlank()) return;
         String key = normalize(artist);
-        double current = artistBias.getOrDefault(key, 0.0);
-        double updated = Math.max(MIN_ARTIST_BIAS, Math.min(MAX_ARTIST_BIAS, current + delta));
+        double updated = Math.max(-0.85, Math.min(1.50, artistBias.getOrDefault(key, 0.0) + delta));
         artistBias.put(key, updated);
     }
 
-    static String normalize(String text) {
-        return text.trim().toLowerCase(Locale.ROOT);
+    static String normalize(String text) { return text.trim().toLowerCase(Locale.ROOT); }
+
+    private static void readSet(@Nullable JSONArray arr, Set<String> out) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            String id = arr.optString(i, "");
+            if (!id.isEmpty()) out.add(id);
+        }
     }
 
     private void saveLocked() {
@@ -143,21 +125,10 @@ public final class SmartRecommendationFeedback {
         if (file == null) return;
         FileOutputStream out = null;
         try {
-            JSONObject root = new JSONObject();
-            JSONArray rejected = new JSONArray();
-            for (String id : rejectedVideoIds) rejected.put(id);
-            root.put("rejected", rejected);
-
-            JSONArray accepted = new JSONArray();
-            for (String id : acceptedVideoIds) accepted.put(id);
-            root.put("accepted", accepted);
-
-            JSONObject biasObj = new JSONObject();
-            for (Map.Entry<String, Double> e : artistBias.entrySet()) {
-                biasObj.put(e.getKey(), e.getValue());
-            }
-            root.put("artistBias", biasObj);
-
+            JSONObject root = new JSONObject()
+                    .put("rejected", new JSONArray(rejectedVideoIds))
+                    .put("accepted", new JSONArray(acceptedVideoIds))
+                    .put("artistBias", new JSONObject(artistBias));
             out = file.startWrite();
             out.write(root.toString().getBytes(StandardCharsets.UTF_8));
             file.finishWrite(out);
@@ -171,7 +142,6 @@ public final class SmartRecommendationFeedback {
     private static AtomicFile feedbackFile() {
         if (Utils.getContext() == null) return null;
         File dir = new File(Utils.getContext().getFilesDir(), DIR_NAME);
-        if (!dir.exists() && !dir.mkdirs()) return null;
-        return new AtomicFile(new File(dir, FEEDBACK_FILE));
+        return (!dir.exists() && !dir.mkdirs()) ? null : new AtomicFile(new File(dir, FEEDBACK_FILE));
     }
 }
