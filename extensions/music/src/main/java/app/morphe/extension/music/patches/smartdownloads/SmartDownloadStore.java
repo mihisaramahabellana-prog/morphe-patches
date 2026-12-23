@@ -166,13 +166,18 @@ public final class SmartDownloadStore {
     }
 
     /**
-     * Updates the title and artist of a track, if the track is known.
+     * Records a track as opened (0 plays) or updates its metadata without triggering unnecessary writes.
      */
-    public synchronized void updateMetadata(String videoId, @Nullable String title, @Nullable String artist) {
+    public synchronized void recordOpened(String videoId, final long nowMs,
+                                          @Nullable String title, @Nullable String artist) {
         ensureLoaded();
         SmartDownloadTrack track = tracks.get(videoId);
-        if (track == null) return;
         boolean changed = false;
+        if (track == null) {
+            if (title == null || title.isBlank()) return;
+            track = getOrCreateLocked(videoId, nowMs);
+            changed = true;
+        }
         if (title != null && !title.isBlank() && !title.equals(track.title)) {
             track.title = title;
             changed = true;
@@ -180,6 +185,9 @@ public final class SmartDownloadStore {
         if (artist != null && !artist.isBlank() && !artist.equals(track.artist)) {
             track.artist = artist;
             changed = true;
+        }
+        if (track.playCount == 0 && !track.isCached && !track.isExcluded) {
+            track.lastPlayedMs = nowMs;
         }
         if (changed) saveLocked();
     }
@@ -417,9 +425,27 @@ public final class SmartDownloadStore {
     }
 
     /**
-     * Forgets the tracks that were not played since the cutoff and are not downloaded,
-     * so the store does not keep every song that was ever played.
+     * Removes opened tracks with 0 valid plays before cutoffMs (daily reset of skipped songs),
+     * while keeping songs that have at least 1 valid play (65%+).
      */
+    public synchronized int removeUnplayedBefore(long cutoffMs) {
+        ensureLoaded();
+        int removed = 0;
+        Iterator<SmartDownloadTrack> it = tracks.values().iterator();
+        while (it.hasNext()) {
+            SmartDownloadTrack t = it.next();
+            if (t.playCount == 0 && !t.isCached && !t.isDownloading
+                    && !t.isEvictionProtected() && !t.isLiked && !t.isExcluded
+                    && t.lastPlayedMs < cutoffMs) {
+                deleteThumbnail(t.videoId);
+                it.remove();
+                removed++;
+            }
+        }
+        if (removed > 0) saveLocked();
+        return removed;
+    }
+
     public synchronized void removeStaleTracks(long cutoffMs) {
         ensureLoaded();
         boolean changed = false;
