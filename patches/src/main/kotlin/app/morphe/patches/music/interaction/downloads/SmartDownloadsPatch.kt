@@ -11,6 +11,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
+import app.morphe.patches.music.misc.command.commandResolverHookPatch
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
@@ -21,7 +22,6 @@ import app.morphe.patches.music.video.information.musicVideoTimeHook
 import app.morphe.patches.shared.layout.returnyoutubedislike.EndpointServiceNameFingerprint
 import app.morphe.patches.shared.layout.returnyoutubedislike.LikeEndpointParserFingerprint
 import app.morphe.patches.shared.layout.returnyoutubedislike.RequestParameterCheckFingerprint
-import app.morphe.patches.shared.misc.fix.proto.addSerializedCommandResolver
 import app.morphe.patches.shared.misc.fix.proto.fixProtoLibraryPatch
 import app.morphe.patches.shared.misc.mediasession.addSetMetadataHook
 import app.morphe.patches.shared.misc.mediasession.mediaSessionHookPatch
@@ -31,7 +31,6 @@ import app.morphe.patches.shared.misc.settings.preference.PreferenceCategory
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
-import app.morphe.patches.youtube.interaction.downloads.ResolveCommandFingerprint
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val EXTENSION_CLASS =
@@ -40,10 +39,6 @@ private const val MENU_ITEM_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsMenuItem;"
 private const val TOOLBAR_BUTTON_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsToolbarButton;"
-private const val COMMAND_RESOLVERS_CLASS =
-    "Lapp/morphe/extension/music/shared/CommandResolvers;"
-private const val COMMAND_RESOLVER =
-    $$"Lapp/morphe/extension/music/shared/CommandResolvers$CommandResolver;"
 private const val TRACK_REMOVER =
     $$"Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch$TrackRemover;"
 
@@ -107,6 +102,7 @@ val smartDownloadsPatch = patch(
     dependsOn(
         smartDownloadsResourcePatch,
         downloadsPatch,
+        commandResolverHookPatch,
         sharedExtensionPatch,
         settingsPatch,
         musicVideoInformationPatch,
@@ -141,19 +137,6 @@ val smartDownloadsPatch = patch(
                     invoke-static { t0, t1 }, $EXTENSION_CLASS->onLikeClicked(Ljava/lang/String;Ljava/lang/String;)V
                 """
             )
-        }
-
-        // Captures the app's CommandResolver via shared CommandResolvers.
-        ResolveCommandFingerprint.let {
-            if (!it.classDef.interfaces.contains(COMMAND_RESOLVER)
-                && it.classDef.methods.none { m -> m.name == "patch_resolveCommand" }
-            ) {
-                it.addSerializedCommandResolver(COMMAND_RESOLVER, "patch_resolveCommand")
-                it.method.addInstruction(
-                    0,
-                    "invoke-static { p0 }, $COMMAND_RESOLVERS_CLASS->setCommandResolver($COMMAND_RESOLVER)V"
-                )
-            }
         }
 
         // Removes downloads without the confirmation the offline video endpoint asks for.
