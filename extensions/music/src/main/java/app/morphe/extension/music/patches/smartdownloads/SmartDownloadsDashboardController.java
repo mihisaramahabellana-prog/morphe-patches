@@ -37,17 +37,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-import app.morphe.extension.music.patches.smartdownloads.SmartCleanupEngine.StorageMode;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.settings.preference.CustomDialogListPreference;
 import app.morphe.extension.shared.ui.CustomDialog;
 
-/**
- * Coordinates {@link SmartDownloadsManager} and {@link SmartRecommendationEngine} for the V4 Dashboard
- * and its four card detail screens. Keeps business logic separate from UI rendering.
- */
 public final class SmartDownloadsDashboardController {
 
     public static final int LIBRARY_SORT_TITLE = 0;
@@ -58,76 +53,50 @@ public final class SmartDownloadsDashboardController {
     private static final long BYTES_PER_MB = 1024L * 1024L;
     private static final long MIN_DEVICE_FREE_BYTES = 500L * 1024L * 1024L;
     private static final int MIN_BATTERY_PERCENT = 15;
-    private static final int IMAGE_CONNECT_TIMEOUT_MS = 5000;
-    private static final int IMAGE_READ_TIMEOUT_MS = 6000;
 
     public static final class DashboardState {
         public final boolean smartDownloadsEnabled;
-        public final boolean tasteAiEnabled;
-        public final int totalSongs;
+        public final int totalSongs, pinnedCount, queuedCount;
         public final long cacheUsedMb;
-        public final int pinnedCount;
-        public final int queuedCount;
-        public final List<SmartDownloadTrack> recentTracks;
-        public final List<SmartDownloadTrack> allTracks;
+        public final List<SmartDownloadTrack> recentTracks, allTracks;
         public final List<SmartDownloadStore.ActivityEvent> activityEvents;
         public final List<SmartRecommendation> recommendations;
 
-        DashboardState(boolean smartDownloadsEnabled,
-                       boolean tasteAiEnabled,
-                       int totalSongs,
-                       long cacheUsedMb,
-                       int pinnedCount,
-                       int queuedCount,
-                       List<SmartDownloadTrack> recentTracks,
-                       List<SmartDownloadTrack> allTracks,
-                       List<SmartDownloadStore.ActivityEvent> activityEvents,
-                       List<SmartRecommendation> recommendations) {
-            this.smartDownloadsEnabled = smartDownloadsEnabled;
-            this.tasteAiEnabled = tasteAiEnabled;
-            this.totalSongs = totalSongs;
-            this.cacheUsedMb = cacheUsedMb;
-            this.pinnedCount = pinnedCount;
-            this.queuedCount = queuedCount;
-            this.recentTracks = recentTracks;
-            this.allTracks = allTracks;
-            this.activityEvents = activityEvents;
-            this.recommendations = recommendations;
+        DashboardState(boolean enabled, int total, long mb, int pinned, int queued,
+                       List<SmartDownloadTrack> recent, List<SmartDownloadTrack> all,
+                       List<SmartDownloadStore.ActivityEvent> events, List<SmartRecommendation> recs) {
+            this.smartDownloadsEnabled = enabled;
+            this.totalSongs = total;
+            this.cacheUsedMb = mb;
+            this.pinnedCount = pinned;
+            this.queuedCount = queued;
+            this.recentTracks = recent;
+            this.allTracks = all;
+            this.activityEvents = events;
+            this.recommendations = recs;
         }
     }
 
     public static final class StorageOverviewData {
-        public final long totalDeviceBytes;
-        public final long usedDeviceBytes;
-        public final long freeDeviceBytes;
-        public final long smartCacheBytes;
-        public final long maxBudgetBytes;
+        public final long totalDeviceBytes, usedDeviceBytes, freeDeviceBytes, smartCacheBytes, maxBudgetBytes;
         public final List<SmartDownloadTrack> cachedBySizeDesc;
 
-        StorageOverviewData(long totalDeviceBytes,
-                            long usedDeviceBytes,
-                            long freeDeviceBytes,
-                            long smartCacheBytes,
-                            long maxBudgetBytes,
-                            List<SmartDownloadTrack> cachedBySizeDesc) {
-            this.totalDeviceBytes = totalDeviceBytes;
-            this.usedDeviceBytes = usedDeviceBytes;
-            this.freeDeviceBytes = freeDeviceBytes;
-            this.smartCacheBytes = smartCacheBytes;
-            this.maxBudgetBytes = maxBudgetBytes;
-            this.cachedBySizeDesc = cachedBySizeDesc;
+        StorageOverviewData(long total, long used, long free, long cache, long budget, List<SmartDownloadTrack> list) {
+            this.totalDeviceBytes = total;
+            this.usedDeviceBytes = used;
+            this.freeDeviceBytes = free;
+            this.smartCacheBytes = cache;
+            this.maxBudgetBytes = budget;
+            this.cachedBySizeDesc = list;
         }
     }
 
     public static final class WaitingItem {
         public final int position;
         public final SmartDownloadWorker.QueueItem queueItem;
-        @Nullable
-        public final SmartDownloadTrack track;
+        @Nullable public final SmartDownloadTrack track;
 
-        WaitingItem(int position,
-                    SmartDownloadWorker.QueueItem queueItem,
-                    @Nullable SmartDownloadTrack track) {
+        WaitingItem(int position, SmartDownloadWorker.QueueItem queueItem, @Nullable SmartDownloadTrack track) {
             this.position = position;
             this.queueItem = queueItem;
             this.track = track;
@@ -135,19 +104,16 @@ public final class SmartDownloadsDashboardController {
     }
 
     public static final class QueueOverviewData {
-        public final List<SmartDownloadTrack> downloading;
+        public final List<SmartDownloadTrack> downloading, listeningActivity;
         public final List<WaitingItem> waiting;
-        public final List<SmartDownloadTrack> listeningActivity;
         public final String waitingConditionLabel;
 
-        QueueOverviewData(List<SmartDownloadTrack> downloading,
-                          List<WaitingItem> waiting,
-                          List<SmartDownloadTrack> listeningActivity,
-                          String waitingConditionLabel) {
+        QueueOverviewData(List<SmartDownloadTrack> downloading, List<WaitingItem> waiting,
+                          List<SmartDownloadTrack> listening, String condition) {
             this.downloading = downloading;
             this.waiting = waiting;
-            this.listeningActivity = listeningActivity;
-            this.waitingConditionLabel = waitingConditionLabel;
+            this.listeningActivity = listening;
+            this.waitingConditionLabel = condition;
         }
     }
 
@@ -156,186 +122,135 @@ public final class SmartDownloadsDashboardController {
     private final ExecutorService ioExecutor = Executors.newFixedThreadPool(3);
     private final LruCache<String, Bitmap> bitmapCache = new LruCache<>(48);
 
-    public void loadState(String query, boolean syncStorage, Consumer<DashboardState> callback) {
+    private void runAsync(Runnable task) {
         ioExecutor.execute(() -> {
-            try {
-                if (syncStorage) {
-                    manager.syncWithOfflineStorage();
-                }
+            try { task.run(); } catch (Exception ex) { Logger.printException(() -> "DashboardController error", ex); }
+        });
+    }
 
-                final String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-                List<SmartDownloadTrack> all = manager.getAllTracksSorted();
-                List<SmartDownloadTrack> filteredAll = filterTracks(all, q);
-
-                List<SmartDownloadTrack> recent = new ArrayList<>(filteredAll);
-                recent.sort((a, b) -> {
-                    if (a.isDownloading != b.isDownloading) return a.isDownloading ? -1 : 1;
-                    long aTime = Math.max(a.cachedAtMs, a.lastPlayedMs);
-                    long bTime = Math.max(b.cachedAtMs, b.lastPlayedMs);
-                    return Long.compare(bTime, aTime);
-                });
-
-                List<SmartRecommendation> recs = filterRecommendations(
-                        recEngine.getCachedRecommendations(), q);
-
-                DashboardState state = new DashboardState(
-                        Settings.SMART_DOWNLOADS.get(),
-                        Settings.SMART_DOWNLOADS_TASTE_AI.get(),
-                        manager.getCachedCount(),
-                        manager.getUsedStorageBytes() / BYTES_PER_MB,
-                        manager.getPinnedCount(),
-                        manager.getPendingCount() + manager.getDownloadingCount(),
-                        recent,
-                        filteredAll,
-                        manager.getActivityLog(),
-                        recs
-                );
-                Utils.runOnMainThreadNowOrLater(() -> callback.accept(state));
-            } catch (Exception ex) {
-                Logger.printException(() -> "SmartDownloadsDashboardController: loadState failed", ex);
+    public void loadState(String query, boolean syncStorage, Consumer<DashboardState> callback) {
+        runAsync(() -> {
+            if (syncStorage) {
+                manager.syncWithOfflineStorage();
+                manager.pruneUnplayedDaily();
             }
+            String q = norm(query);
+            List<SmartDownloadTrack> all = manager.getAllTracksSorted();
+            List<SmartDownloadTrack> filteredAll = filterTracks(all, q);
+
+            List<SmartDownloadTrack> recent = new ArrayList<>(filteredAll);
+            recent.sort((a, b) -> {
+                if (a.isDownloading != b.isDownloading) return a.isDownloading ? -1 : 1;
+                return Long.compare(Math.max(b.cachedAtMs, b.lastPlayedMs), Math.max(a.cachedAtMs, a.lastPlayedMs));
+            });
+
+            Set<String> pendingIds = new HashSet<>();
+            for (SmartDownloadWorker.QueueItem qi : manager.getPendingQueue()) pendingIds.add(qi.videoId);
+
+            int downloadingCount = 0;
+            int listeningCount = 0;
+            for (SmartDownloadTrack t : all) {
+                if (t.isDownloading) downloadingCount++;
+                else if (!t.isCached && !t.isExcluded && !pendingIds.contains(t.videoId)) listeningCount++;
+            }
+
+            DashboardState state = new DashboardState(
+                    Settings.SMART_DOWNLOADS.get(),
+                    manager.getCachedCount(),
+                    manager.getUsedStorageBytes() / BYTES_PER_MB,
+                    manager.getPinnedCount(),
+                    pendingIds.size() + downloadingCount + listeningCount,
+                    recent,
+                    filteredAll,
+                    manager.getActivityLog(),
+                    filterRecommendations(recEngine.getCachedRecommendations(), q)
+            );
+            Utils.runOnMainThreadNowOrLater(() -> callback.accept(state));
         });
     }
 
     public void loadCachedLibrary(String query, int sortMode, Consumer<List<SmartDownloadTrack>> callback) {
-        ioExecutor.execute(() -> {
-            try {
-                final String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-                List<SmartDownloadTrack> all = manager.getAllTracksSorted();
-                List<SmartDownloadTrack> cached = new ArrayList<>();
-                for (SmartDownloadTrack t : all) {
-                    if (!t.isCached) continue;
-                    if (q.isEmpty() || t.displayName().toLowerCase(Locale.ROOT).contains(q)) {
-                        cached.add(t);
-                    }
-                }
-                cached.sort((a, b) -> switch (sortMode) {
-                    case LIBRARY_SORT_ARTIST -> {
-                        String aa = a.artist.isEmpty() ? a.title : a.artist;
-                        String ba = b.artist.isEmpty() ? b.title : b.artist;
-                        int cmp = aa.compareToIgnoreCase(ba);
-                        yield cmp != 0 ? cmp : a.title.compareToIgnoreCase(b.title);
-                    }
-                    case LIBRARY_SORT_RECENT -> Long.compare(
-                            Math.max(b.cachedAtMs, b.lastPlayedMs),
-                            Math.max(a.cachedAtMs, a.lastPlayedMs));
-                    case LIBRARY_SORT_SIZE -> Long.compare(b.effectiveSizeBytes(), a.effectiveSizeBytes());
-                    default -> {
-                        String at = a.title.isEmpty() ? a.videoId : a.title;
-                        String bt = b.title.isEmpty() ? b.videoId : b.title;
-                        yield at.compareToIgnoreCase(bt);
-                    }
-                });
-                Utils.runOnMainThreadNowOrLater(() -> callback.accept(cached));
-            } catch (Exception ex) {
-                Logger.printException(() -> "SmartDownloadsDashboardController: loadCachedLibrary failed", ex);
+        runAsync(() -> {
+            String q = norm(query);
+            List<SmartDownloadTrack> cached = new ArrayList<>();
+            for (SmartDownloadTrack t : manager.getAllTracksSorted()) {
+                if (t.isCached && (q.isEmpty() || t.displayName().toLowerCase(Locale.ROOT).contains(q))) cached.add(t);
             }
+            cached.sort((a, b) -> switch (sortMode) {
+                case LIBRARY_SORT_ARTIST -> {
+                    int c = (a.artist.isEmpty() ? a.title : a.artist).compareToIgnoreCase(b.artist.isEmpty() ? b.title : b.artist);
+                    yield c != 0 ? c : a.title.compareToIgnoreCase(b.title);
+                }
+                case LIBRARY_SORT_RECENT -> Long.compare(Math.max(b.cachedAtMs, b.lastPlayedMs), Math.max(a.cachedAtMs, a.lastPlayedMs));
+                case LIBRARY_SORT_SIZE -> Long.compare(b.effectiveSizeBytes(), a.effectiveSizeBytes());
+                default -> (a.title.isEmpty() ? a.videoId : a.title).compareToIgnoreCase(b.title.isEmpty() ? b.videoId : b.title);
+            });
+            Utils.runOnMainThreadNowOrLater(() -> callback.accept(cached));
         });
     }
 
     public void loadStorageOverview(Consumer<StorageOverviewData> callback) {
-        ioExecutor.execute(() -> {
-            try {
-                long totalDevice = manager.getTotalDeviceBytes();
-                long freeDevice = manager.getAvailableDeviceBytes();
-                long usedDevice = Math.max(0L, totalDevice - freeDevice);
-                long smartCache = manager.getUsedStorageBytes();
-                StorageMode mode = Settings.SMART_DOWNLOADS_STORAGE_MODE.get();
-                long maxBudget = SmartCleanupEngine.effectiveStorageBudgetBytes(
-                        SmartDownloadsManager.getMaxStorageBytes(), mode);
-
-                List<SmartDownloadTrack> cached = new ArrayList<>();
-                for (SmartDownloadTrack t : manager.getAllTracksSorted()) {
-                    if (t.isCached) cached.add(t);
-                }
-                cached.sort((a, b) -> {
-                    int cmp = Long.compare(b.effectiveSizeBytes(), a.effectiveSizeBytes());
-                    if (cmp != 0) return cmp;
-                    return a.displayName().compareToIgnoreCase(b.displayName());
-                });
-
-                StorageOverviewData data = new StorageOverviewData(
-                        totalDevice, usedDevice, freeDevice, smartCache, maxBudget, cached);
-                Utils.runOnMainThreadNowOrLater(() -> callback.accept(data));
-            } catch (Exception ex) {
-                Logger.printException(() -> "SmartDownloadsDashboardController: loadStorageOverview failed", ex);
-            }
+        runAsync(() -> {
+            long total = manager.getTotalDeviceBytes();
+            long free = manager.getAvailableDeviceBytes();
+            long budget = SmartCleanupEngine.effectiveStorageBudgetBytes(
+                    SmartDownloadsManager.getMaxStorageBytes(), Settings.SMART_DOWNLOADS_STORAGE_MODE.get());
+            List<SmartDownloadTrack> cached = new ArrayList<>();
+            for (SmartDownloadTrack t : manager.getAllTracksSorted()) if (t.isCached) cached.add(t);
+            cached.sort((a, b) -> {
+                int c = Long.compare(b.effectiveSizeBytes(), a.effectiveSizeBytes());
+                return c != 0 ? c : a.displayName().compareToIgnoreCase(b.displayName());
+            });
+            StorageOverviewData data = new StorageOverviewData(
+                    total, Math.max(0L, total - free), free, manager.getUsedStorageBytes(), budget, cached);
+            Utils.runOnMainThreadNowOrLater(() -> callback.accept(data));
         });
     }
 
-    public void loadPinnedTracks(Consumer<List<SmartDownloadTrack>> callback) {
-        ioExecutor.execute(() -> {
-            try {
-                List<SmartDownloadTrack> pinned = new ArrayList<>();
-                for (SmartDownloadTrack t : manager.getAllTracksSorted()) {
-                    if (t.isPinned) pinned.add(t);
-                }
-                Utils.runOnMainThreadNowOrLater(() -> callback.accept(pinned));
-            } catch (Exception ex) {
-                Logger.printException(() -> "SmartDownloadsDashboardController: loadPinnedTracks failed", ex);
+    public void loadPinnedTracks(boolean pinnedOnly, Consumer<List<SmartDownloadTrack>> callback) {
+        runAsync(() -> {
+            List<SmartDownloadTrack> out = new ArrayList<>();
+            for (SmartDownloadTrack t : manager.getAllTracksSorted()) {
+                if (pinnedOnly ? t.isPinned : (!t.isPinned && !t.isExcluded)) out.add(t);
             }
-        });
-    }
-
-    public void loadUnpinnedTracks(Consumer<List<SmartDownloadTrack>> callback) {
-        ioExecutor.execute(() -> {
-            try {
-                List<SmartDownloadTrack> unpinned = new ArrayList<>();
-                for (SmartDownloadTrack t : manager.getAllTracksSorted()) {
-                    if (!t.isPinned && !t.isExcluded) unpinned.add(t);
-                }
-                Utils.runOnMainThreadNowOrLater(() -> callback.accept(unpinned));
-            } catch (Exception ex) {
-                Logger.printException(() -> "SmartDownloadsDashboardController: loadUnpinnedTracks failed", ex);
-            }
+            Utils.runOnMainThreadNowOrLater(() -> callback.accept(out));
         });
     }
 
     public void loadQueueOverview(Consumer<QueueOverviewData> callback) {
-        ioExecutor.execute(() -> {
-            try {
-                List<SmartDownloadTrack> all = manager.getAllTracksSorted();
-                List<SmartDownloadWorker.QueueItem> pending = manager.getPendingQueue();
-
-                Set<String> pendingIds = new HashSet<>();
-                List<WaitingItem> waiting = new ArrayList<>(pending.size());
-                for (int i = 0; i < pending.size(); i++) {
-                    SmartDownloadWorker.QueueItem qItem = pending.get(i);
-                    pendingIds.add(qItem.videoId);
-                    waiting.add(new WaitingItem(i + 1, qItem, manager.getTrack(qItem.videoId)));
-                }
-
-                List<SmartDownloadTrack> downloading = new ArrayList<>();
-                List<SmartDownloadTrack> listening = new ArrayList<>();
-                for (SmartDownloadTrack t : all) {
-                    if (t.isDownloading) {
-                        downloading.add(t);
-                    } else if (!t.isCached && !pendingIds.contains(t.videoId)
-                            && (t.playCount > 0 || t.isLiked || t.isExcluded)) {
-                        listening.add(t);
-                    }
-                }
-                listening.sort((a, b) -> Long.compare(b.lastPlayedMs, a.lastPlayedMs));
-
-                String condition = resolveWaitingCondition();
-                QueueOverviewData data = new QueueOverviewData(downloading, waiting, listening, condition);
-                Utils.runOnMainThreadNowOrLater(() -> callback.accept(data));
-            } catch (Exception ex) {
-                Logger.printException(() -> "SmartDownloadsDashboardController: loadQueueOverview failed", ex);
+        runAsync(() -> {
+            List<SmartDownloadWorker.QueueItem> pending = manager.getPendingQueue();
+            Set<String> pendingIds = new HashSet<>();
+            List<WaitingItem> waiting = new ArrayList<>(pending.size());
+            for (int i = 0; i < pending.size(); i++) {
+                SmartDownloadWorker.QueueItem qi = pending.get(i);
+                pendingIds.add(qi.videoId);
+                waiting.add(new WaitingItem(i + 1, qi, manager.getTrack(qi.videoId)));
             }
+
+            List<SmartDownloadTrack> downloading = new ArrayList<>();
+            List<SmartDownloadTrack> listening = new ArrayList<>();
+            for (SmartDownloadTrack t : manager.getAllTracksSorted()) {
+                if (t.isDownloading) downloading.add(t);
+                else if (!t.isCached && !pendingIds.contains(t.videoId)) listening.add(t);
+            }
+            listening.sort((a, b) -> {
+                int p = Integer.compare(b.playCount, a.playCount);
+                return p != 0 ? p : Long.compare(b.lastPlayedMs, a.lastPlayedMs);
+            });
+
+            QueueOverviewData data = new QueueOverviewData(downloading, waiting, listening, resolveWaitingCondition());
+            Utils.runOnMainThreadNowOrLater(() -> callback.accept(data));
         });
     }
 
-    public void loadRecommendations(String query, boolean forceRefresh,
-                                    Consumer<List<SmartRecommendation>> callback) {
+    public void loadRecommendations(String query, boolean forceRefresh, Consumer<List<SmartRecommendation>> callback) {
         ioExecutor.execute(() -> {
             try {
-                List<SmartRecommendation> recs = recEngine.loadRecommendations(manager, forceRefresh);
-                String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-                List<SmartRecommendation> filtered = filterRecommendations(recs, q);
+                List<SmartRecommendation> filtered = filterRecommendations(
+                        recEngine.loadRecommendations(manager, forceRefresh), norm(query));
                 Utils.runOnMainThreadNowOrLater(() -> callback.accept(filtered));
             } catch (Exception ex) {
-                Logger.printException(() -> "SmartDownloadsDashboardController: loadRecommendations failed", ex);
                 Utils.runOnMainThreadNowOrLater(() -> callback.accept(Collections.emptyList()));
             }
         });
@@ -344,51 +259,27 @@ public final class SmartDownloadsDashboardController {
     public void loadTrackThumbnail(String videoId, Consumer<Bitmap> callback) {
         String key = "track_" + videoId;
         Bitmap cached = bitmapCache.get(key);
-        if (cached != null && !cached.isRecycled()) {
-            callback.accept(cached);
-            return;
-        }
-        ioExecutor.execute(() -> {
-            File file = manager.getThumbnailFile(videoId);
-            if (file != null && file.exists()) {
-                Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath());
-                if (bmp != null) {
-                    bitmapCache.put(key, bmp);
-                    Utils.runOnMainThreadNowOrLater(() -> callback.accept(bmp));
-                }
-            }
-        });
+        if (cached != null && !cached.isRecycled()) { callback.accept(cached); return; }
+        runAsync(() -> decodeFileThumb(key, manager.getThumbnailFile(videoId), callback));
     }
 
     public void loadRecommendationThumbnail(SmartRecommendation rec, Consumer<Bitmap> callback) {
-        String cacheKey = "rec_" + rec.videoId;
-        Bitmap cached = bitmapCache.get(cacheKey);
-        if (cached != null && !cached.isRecycled()) {
-            callback.accept(cached);
-            return;
-        }
-        ioExecutor.execute(() -> {
-            File local = manager.getThumbnailFile(rec.videoId);
-            if (local != null && local.exists()) {
-                Bitmap bmp = BitmapFactory.decodeFile(local.getAbsolutePath());
-                if (bmp != null) {
-                    bitmapCache.put(cacheKey, bmp);
-                    Utils.runOnMainThreadNowOrLater(() -> callback.accept(bmp));
-                    return;
-                }
-            }
+        String key = "rec_" + rec.videoId;
+        Bitmap cached = bitmapCache.get(key);
+        if (cached != null && !cached.isRecycled()) { callback.accept(cached); return; }
+        runAsync(() -> {
+            if (decodeFileThumb(key, manager.getThumbnailFile(rec.videoId), callback)) return;
             if (rec.thumbnailUrl == null || rec.thumbnailUrl.isEmpty()) return;
-
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(rec.thumbnailUrl).openConnection();
-                conn.setConnectTimeout(IMAGE_CONNECT_TIMEOUT_MS);
-                conn.setReadTimeout(IMAGE_READ_TIMEOUT_MS);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(6000);
                 if (conn.getResponseCode() == HttpURLConnection.HTTP_OK) {
                     try (InputStream in = conn.getInputStream()) {
                         Bitmap bmp = BitmapFactory.decodeStream(in);
                         if (bmp != null) {
-                            bitmapCache.put(cacheKey, bmp);
+                            bitmapCache.put(key, bmp);
                             Utils.runOnMainThreadNowOrLater(() -> callback.accept(bmp));
                         }
                     }
@@ -400,88 +291,61 @@ public final class SmartDownloadsDashboardController {
         });
     }
 
+    private boolean decodeFileThumb(String key, @Nullable File file, Consumer<Bitmap> callback) {
+        if (file == null || !file.exists()) return false;
+        Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath());
+        if (bmp == null) return false;
+        bitmapCache.put(key, bmp);
+        Utils.runOnMainThreadNowOrLater(() -> callback.accept(bmp));
+        return true;
+    }
+
     public void playTrack(Activity activity, String videoId, @Nullable Runnable onAfterLaunch) {
         try {
-            Intent intent = new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("https://music.youtube.com/watch?v=" + videoId));
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/watch?v=" + videoId));
             intent.setPackage(activity.getPackageName());
             intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             activity.startActivity(intent);
-            if (onAfterLaunch != null) {
-                onAfterLaunch.run();
-            }
+            if (onAfterLaunch != null) onAfterLaunch.run();
         } catch (Exception ex) {
-            Logger.printException(() -> "SmartDownloadsDashboardController: playTrack failed", ex);
             Utils.showToastShort(str("morphe_music_smart_downloads_v4_play_failed"));
         }
     }
 
     public void togglePin(SmartDownloadTrack track, Runnable onDone) {
-        ioExecutor.execute(() -> {
-            boolean pinned = manager.togglePin(track.videoId, track.title, track.artist);
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str(pinned
-                        ? "morphe_music_smart_downloads_toast_pinned"
-                        : "morphe_music_smart_downloads_toast_unpinned"));
-                onDone.run();
-            });
-        });
+        runAsync(() -> finishWithToast(str(manager.togglePin(track.videoId, track.title, track.artist)
+                ? "morphe_music_smart_downloads_toast_pinned" : "morphe_music_smart_downloads_toast_unpinned"), onDone));
     }
 
     public void pinSelectedTracks(List<SmartDownloadTrack> tracks, Runnable onDone) {
-        ioExecutor.execute(() -> {
-            for (SmartDownloadTrack t : tracks) {
-                if (!t.isPinned) {
-                    manager.togglePin(t.videoId, t.title, t.artist);
-                }
-            }
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str("morphe_music_smart_downloads_toast_pinned"));
-                onDone.run();
-            });
+        runAsync(() -> {
+            for (SmartDownloadTrack t : tracks) if (!t.isPinned) manager.togglePin(t.videoId, t.title, t.artist);
+            finishWithToast(str("morphe_music_smart_downloads_toast_pinned"), onDone);
         });
     }
 
     public void removeTrack(String videoId, Runnable onDone) {
-        ioExecutor.execute(() -> {
-            boolean removed = manager.deleteTrack(videoId);
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str(removed
-                        ? "morphe_music_smart_downloads_toast_deleted"
-                        : "morphe_music_smart_downloads_remove_unavailable"));
-                onDone.run();
-            });
-        });
+        runAsync(() -> finishWithToast(str(manager.deleteTrack(videoId)
+                ? "morphe_music_smart_downloads_toast_deleted" : "morphe_music_smart_downloads_remove_unavailable"), onDone));
     }
 
     public void removeFromQueue(String videoId, Runnable onDone) {
-        ioExecutor.execute(() -> {
-            manager.removeFromQueue(videoId);
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str("morphe_music_smart_downloads_v4_toast_dequeued"));
-                onDone.run();
-            });
-        });
+        runAsync(() -> { manager.removeFromQueue(videoId); finishWithToast(str("morphe_music_smart_downloads_v4_toast_dequeued"), onDone); });
     }
 
     public void cancelActiveDownload(String videoId, Runnable onDone) {
-        ioExecutor.execute(() -> {
-            manager.cancelActiveDownload(videoId);
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str("morphe_music_smart_downloads_v4_toast_cancelled"));
-                onDone.run();
-            });
+        runAsync(() -> { manager.cancelActiveDownload(videoId); finishWithToast(str("morphe_music_smart_downloads_v4_toast_cancelled"), onDone); });
+    }
+
+    public void clearUnplayedOpened(Runnable onDone) {
+        runAsync(() -> {
+            int removed = manager.clearUnplayedOpened();
+            finishWithToast(str("morphe_music_smart_downloads_v4_toast_cleared_unplayed", removed), onDone);
         });
     }
 
     public void requestDownload(String videoId, Runnable onDone) {
-        ioExecutor.execute(() -> {
-            manager.requestDownload(videoId);
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str("morphe_music_smart_downloads_toast_queued_critical"));
-                onDone.run();
-            });
-        });
+        runAsync(() -> { manager.requestDownload(videoId); finishWithToast(str("morphe_music_smart_downloads_toast_queued_critical"), onDone); });
     }
 
     public void acceptRecommendation(Context context, SmartRecommendation rec, Runnable onDone) {
@@ -491,35 +355,28 @@ public final class SmartDownloadsDashboardController {
                     .setMessage(str("morphe_music_smart_downloads_v4_enable_prompt_msg"))
                     .setOkButton(str("morphe_music_smart_downloads_v4_enable_prompt_yes"), () -> {
                         Settings.SMART_DOWNLOADS.save(true);
-                        performAcceptRecommendation(rec, onDone);
+                        performAccept(rec, onDone);
                     })
                     .setCancelButton()
                     .show();
             return;
         }
-        performAcceptRecommendation(rec, onDone);
+        performAccept(rec, onDone);
     }
 
-    private void performAcceptRecommendation(SmartRecommendation rec, Runnable onDone) {
-        Bitmap cachedThumb = bitmapCache.get("rec_" + rec.videoId);
-        ioExecutor.execute(() -> {
-            recEngine.acceptRecommendation(manager, rec, cachedThumb);
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str("morphe_music_smart_downloads_v4_rec_toast_queued"));
-                onDone.run();
-            });
+    private void performAccept(SmartRecommendation rec, Runnable onDone) {
+        Bitmap thumb = bitmapCache.get("rec_" + rec.videoId);
+        runAsync(() -> {
+            recEngine.acceptRecommendation(manager, rec, thumb);
+            finishWithToast(str("morphe_music_smart_downloads_v4_rec_toast_queued"), onDone);
         });
     }
 
     public void rejectRecommendation(SmartRecommendation rec, boolean notThisType, Runnable onDone) {
-        ioExecutor.execute(() -> {
+        runAsync(() -> {
             recEngine.rejectRecommendation(rec, notThisType);
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str(notThisType
-                        ? "morphe_music_smart_downloads_v4_rec_toast_not_this_type"
-                        : "morphe_music_smart_downloads_v4_rec_toast_rejected"));
-                onDone.run();
-            });
+            finishWithToast(str(notThisType ? "morphe_music_smart_downloads_v4_rec_toast_not_this_type"
+                    : "morphe_music_smart_downloads_v4_rec_toast_rejected"), onDone);
         });
     }
 
@@ -529,68 +386,49 @@ public final class SmartDownloadsDashboardController {
                 str("morphe_music_smart_downloads_v4_rec_action_reject"),
                 str("morphe_music_smart_downloads_v4_rec_action_not_this_type")
         };
-        CustomDialogListPreference.createActionListDialog(context, rec.title, actions, which -> {
-            switch (which) {
-                case 0 -> acceptRecommendation(context, rec, onDone);
-                case 1 -> rejectRecommendation(rec, false, onDone);
-                case 2 -> rejectRecommendation(rec, true, onDone);
-            }
+        CustomDialogListPreference.createActionListDialog(context, rec.title, actions, w -> {
+            if (w == 0) acceptRecommendation(context, rec, onDone);
+            else rejectRecommendation(rec, w == 2, onDone);
         }).show();
     }
 
     public void showTrackActions(Context context, SmartDownloadTrack track, Runnable onChanged) {
-        String pinLabel = str(track.isPinned
-                ? "morphe_music_smart_downloads_action_unpin"
-                : "morphe_music_smart_downloads_action_pin");
-        String protectLabel = str(track.isProtected
-                ? "morphe_music_smart_downloads_action_unprotect"
-                : "morphe_music_smart_downloads_action_protect");
         String[] actions = {
-                pinLabel,
-                protectLabel,
+                str(track.isPinned ? "morphe_music_smart_downloads_action_unpin" : "morphe_music_smart_downloads_action_pin"),
+                str(track.isProtected ? "morphe_music_smart_downloads_action_unprotect" : "morphe_music_smart_downloads_action_protect"),
                 str("morphe_music_smart_downloads_action_cache_now"),
                 str("morphe_music_smart_downloads_action_exclude"),
                 str("morphe_music_smart_downloads_action_delete")
         };
-
-        CustomDialogListPreference.createActionListDialog(context, track.displayName(), actions, which -> {
-            switch (which) {
+        CustomDialogListPreference.createActionListDialog(context, track.displayName(), actions, w -> {
+            switch (w) {
                 case 0 -> Utils.showToastShort(str(manager.togglePin(track.videoId, track.title, track.artist)
-                        ? "morphe_music_smart_downloads_toast_pinned"
-                        : "morphe_music_smart_downloads_toast_unpinned"));
+                        ? "morphe_music_smart_downloads_toast_pinned" : "morphe_music_smart_downloads_toast_unpinned"));
                 case 1 -> Utils.showToastShort(str(manager.toggleProtected(track.videoId)
-                        ? "morphe_music_smart_downloads_toast_protected"
-                        : "morphe_music_smart_downloads_toast_unprotected"));
-                case 2 -> {
-                    manager.requestDownload(track.videoId);
-                    Utils.showToastShort(str("morphe_music_smart_downloads_toast_queued_critical"));
-                }
+                        ? "morphe_music_smart_downloads_toast_protected" : "morphe_music_smart_downloads_toast_unprotected"));
+                case 2 -> { manager.requestDownload(track.videoId); Utils.showToastShort(str("morphe_music_smart_downloads_toast_queued_critical")); }
                 case 3 -> Utils.showToastShort(str(manager.excludeTrack(track.videoId)
-                        ? "morphe_music_smart_downloads_toast_excluded"
-                        : "morphe_music_smart_downloads_remove_unavailable"));
+                        ? "morphe_music_smart_downloads_toast_excluded" : "morphe_music_smart_downloads_remove_unavailable"));
                 case 4 -> Utils.showToastShort(str(manager.deleteTrack(track.videoId)
-                        ? "morphe_music_smart_downloads_toast_deleted"
-                        : "morphe_music_smart_downloads_remove_unavailable"));
+                        ? "morphe_music_smart_downloads_toast_deleted" : "morphe_music_smart_downloads_remove_unavailable"));
             }
             onChanged.run();
         }).show();
     }
 
     public void exportBackup() {
-        ioExecutor.execute(() -> {
+        runAsync(() -> {
             String path = manager.exportBackup();
             Utils.runOnMainThreadNowOrLater(() -> Utils.showToastLong(path != null
-                    ? str("morphe_music_smart_downloads_backup_saved", path)
-                    : str("morphe_music_smart_downloads_backup_failed")));
+                    ? str("morphe_music_smart_downloads_backup_saved", path) : str("morphe_music_smart_downloads_backup_failed")));
         });
     }
 
     public void importBackup(Runnable onDone) {
-        ioExecutor.execute(() -> {
+        runAsync(() -> {
             SmartDownloadStore.RestoreResult res = manager.importBackup();
             Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastLong(res != null
-                        ? str("morphe_music_smart_downloads_restore_ok", res.restoredCount, res.requeueVideoIds.size())
+                Utils.showToastLong(res != null ? str("morphe_music_smart_downloads_restore_ok", res.restoredCount, res.requeueVideoIds.size())
                         : str("morphe_music_smart_downloads_restore_none"));
                 onDone.run();
             });
@@ -598,113 +436,73 @@ public final class SmartDownloadsDashboardController {
     }
 
     public void syncNow(Runnable onDone) {
-        ioExecutor.execute(() -> {
-            manager.syncWithOfflineStorage();
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str("morphe_music_smart_downloads_v4_toast_synced"));
-                onDone.run();
-            });
-        });
+        runAsync(() -> { manager.syncWithOfflineStorage(); finishWithToast(str("morphe_music_smart_downloads_v4_toast_synced"), onDone); });
     }
 
     public void resetTasteProfile(Runnable onDone) {
-        ioExecutor.execute(() -> {
-            recEngine.resetTasteProfile();
-            Utils.runOnMainThreadNowOrLater(() -> {
-                Utils.showToastShort(str("morphe_music_smart_downloads_v4_toast_taste_reset"));
-                onDone.run();
-            });
-        });
+        runAsync(() -> { recEngine.resetTasteProfile(); finishWithToast(str("morphe_music_smart_downloads_v4_toast_taste_reset"), onDone); });
     }
 
     public void showCleanupPreview(Context context, Runnable onDone) {
         List<SmartDownloadTrack> candidates = manager.getCleanupCandidates();
         if (candidates.isEmpty()) {
-            new CustomDialog.Builder(context)
-                    .setTitle(str("morphe_music_smart_downloads_preview_title"))
-                    .setMessage(str("morphe_music_smart_downloads_preview_empty"))
-                    .setOkButton()
-                    .show();
+            new CustomDialog.Builder(context).setTitle(str("morphe_music_smart_downloads_preview_title"))
+                    .setMessage(str("morphe_music_smart_downloads_preview_empty")).setOkButton().show();
             return;
         }
         StringBuilder sb = new StringBuilder();
-        for (SmartDownloadTrack t : candidates) {
-            sb.append("- ").append(t.displayName())
-                    .append(" (").append(t.recommendationScore).append(")\n");
-        }
+        for (SmartDownloadTrack t : candidates) sb.append("- ").append(t.displayName()).append(" (").append(t.recommendationScore).append(")\n");
         new CustomDialog.Builder(context)
                 .setTitle(str("morphe_music_smart_downloads_preview_candidates_title", candidates.size()))
                 .setMessage(sb.toString())
                 .setOkButton(str("morphe_music_smart_downloads_preview_run"), () -> {
                     int removed = manager.runManualCleanup();
-                    Utils.showToastShort(removed < 0
-                            ? str("morphe_music_smart_downloads_remove_unavailable")
+                    Utils.showToastShort(removed < 0 ? str("morphe_music_smart_downloads_remove_unavailable")
                             : str("morphe_music_smart_downloads_preview_cleaned", removed));
                     onDone.run();
-                })
-                .setCancelButton()
-                .show();
+                }).setCancelButton().show();
     }
 
-    public SmartDownloadsManager getManager() {
-        return manager;
+    private void finishWithToast(String msg, Runnable onDone) {
+        Utils.runOnMainThreadNowOrLater(() -> { Utils.showToastShort(msg); onDone.run(); });
     }
 
     private String resolveWaitingCondition() {
-        if (!Settings.SMART_DOWNLOADS.get()) {
-            return str("morphe_music_smart_downloads_v4_queue_waiting_paused");
-        }
-        if (Settings.SMART_DOWNLOADS_WIFI_ONLY.get() && !isOnUnmeteredWifi()) {
-            return str("morphe_music_smart_downloads_v4_queue_waiting_wifi");
-        }
-        if (Settings.SMART_DOWNLOADS_BATTERY_GUARD.get() && isBatteryLow()) {
-            return str("morphe_music_smart_downloads_v4_queue_waiting_battery");
-        }
-        if (manager.getAvailableDeviceBytes() < MIN_DEVICE_FREE_BYTES) {
-            return str("morphe_music_smart_downloads_v4_queue_waiting_space");
-        }
+        if (!Settings.SMART_DOWNLOADS.get()) return str("morphe_music_smart_downloads_v4_queue_waiting_paused");
+        if (Settings.SMART_DOWNLOADS_WIFI_ONLY.get() && !isOnUnmeteredWifi()) return str("morphe_music_smart_downloads_v4_queue_waiting_wifi");
+        if (Settings.SMART_DOWNLOADS_BATTERY_GUARD.get() && isBatteryLow()) return str("morphe_music_smart_downloads_v4_queue_waiting_battery");
+        if (manager.getAvailableDeviceBytes() < MIN_DEVICE_FREE_BYTES) return str("morphe_music_smart_downloads_v4_queue_waiting_space");
         return str("morphe_music_smart_downloads_v4_queue_waiting_ready");
     }
 
     @SuppressLint("MissingPermission")
     private static boolean isOnUnmeteredWifi() {
         try {
-            Context context = Utils.getContext();
-            if (context == null) return false;
-            ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-            if (cm == null) return false;
-            Network network = cm.getActiveNetwork();
-            if (network == null) return false;
-            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-            return caps != null
-                    && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            Context ctx = Utils.getContext();
+            ConnectivityManager cm = ctx != null ? ctx.getSystemService(ConnectivityManager.class) : null;
+            Network net = cm != null ? cm.getActiveNetwork() : null;
+            NetworkCapabilities caps = net != null ? cm.getNetworkCapabilities(net) : null;
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-        } catch (Exception ignored) {
-            return false;
-        }
+        } catch (Exception ignored) { return false; }
     }
 
     private static boolean isBatteryLow() {
         try {
-            Context context = Utils.getContext();
-            if (context == null) return false;
-            BatteryManager bm = context.getSystemService(BatteryManager.class);
+            Context ctx = Utils.getContext();
+            BatteryManager bm = ctx != null ? ctx.getSystemService(BatteryManager.class) : null;
             if (bm == null) return false;
-            int percent = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            return !bm.isCharging() && percent > 0 && percent < MIN_BATTERY_PERCENT;
-        } catch (Exception ignored) {
-            return false;
-        }
+            int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            return !bm.isCharging() && pct > 0 && pct < MIN_BATTERY_PERCENT;
+        } catch (Exception ignored) { return false; }
     }
+
+    private static String norm(@Nullable String q) { return q == null ? "" : q.trim().toLowerCase(Locale.ROOT); }
 
     private static List<SmartDownloadTrack> filterTracks(List<SmartDownloadTrack> tracks, String q) {
         if (q.isEmpty()) return tracks;
         List<SmartDownloadTrack> out = new ArrayList<>();
-        for (SmartDownloadTrack t : tracks) {
-            if (t.displayName().toLowerCase(Locale.ROOT).contains(q)) {
-                out.add(t);
-            }
-        }
+        for (SmartDownloadTrack t : tracks) if (t.displayName().toLowerCase(Locale.ROOT).contains(q)) out.add(t);
         return out;
     }
 
@@ -712,10 +510,7 @@ public final class SmartDownloadsDashboardController {
         if (q.isEmpty()) return recs;
         List<SmartRecommendation> out = new ArrayList<>();
         for (SmartRecommendation r : recs) {
-            if (r.title.toLowerCase(Locale.ROOT).contains(q)
-                    || r.artist.toLowerCase(Locale.ROOT).contains(q)) {
-                out.add(r);
-            }
+            if (r.title.toLowerCase(Locale.ROOT).contains(q) || r.artist.toLowerCase(Locale.ROOT).contains(q)) out.add(r);
         }
         return out;
     }
