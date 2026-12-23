@@ -54,8 +54,7 @@ public final class SmartDownloadsManager {
     private static final String SERVICE_REMOVE_LIKE = "like/removelike";
     private static final String SERVICE_DISLIKE = "like/dislike";
 
-    @Nullable
-    private static volatile SmartDownloadsManager instance;
+    @Nullable private static volatile SmartDownloadsManager instance;
 
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
     private final SmartDownloadStore store = new SmartDownloadStore();
@@ -95,18 +94,9 @@ public final class SmartDownloadsManager {
         return current;
     }
 
-    public static int getPlayThreshold() {
-        return Math.max(MIN_PLAY_THRESHOLD, Settings.SMART_DOWNLOADS_PLAY_THRESHOLD.get());
-    }
-
-    public static int getMaxSongs() {
-        return SeekBarPreference.clampToRange(Settings.SMART_DOWNLOADS_MAX_SONGS);
-    }
-
-    public static long getMaxStorageBytes() {
-        return SeekBarPreference.clampToRange(Settings.SMART_DOWNLOADS_MAX_STORAGE) * BYTES_PER_MB;
-    }
-
+    public static int getPlayThreshold() { return Math.max(MIN_PLAY_THRESHOLD, Settings.SMART_DOWNLOADS_PLAY_THRESHOLD.get()); }
+    public static int getMaxSongs() { return SeekBarPreference.clampToRange(Settings.SMART_DOWNLOADS_MAX_SONGS); }
+    public static long getMaxStorageBytes() { return SeekBarPreference.clampToRange(Settings.SMART_DOWNLOADS_MAX_STORAGE) * BYTES_PER_MB; }
     private static StorageMode getStorageMode() { return Settings.SMART_DOWNLOADS_STORAGE_MODE.get(); }
     private static CleanupMode getCleanupMode() { return Settings.SMART_DOWNLOADS_CLEANUP_MODE.get(); }
     private static int getInactivityDays() { return Settings.SMART_DOWNLOADS_INACTIVITY_DAYS.get(); }
@@ -117,8 +107,7 @@ public final class SmartDownloadsManager {
         String videoId = hasMediaId ? mediaId : VideoInformation.getVideoId();
         if (!VideoInformation.isVideoId(videoId)) return;
 
-        if (!hasMediaId && videoId.equals(metadataVideoId)
-                && isOtherSong(metadataTitle, metadataArtist, metadata)) {
+        if (!hasMediaId && videoId.equals(metadataVideoId) && isOtherSong(metadataTitle, metadataArtist, metadata)) {
             MediaMetadata held = nextSongMetadata;
             if (held != null && isOtherSong(getText(held, MediaMetadata.METADATA_KEY_TITLE),
                     getText(held, MediaMetadata.METADATA_KEY_ARTIST), metadata)) {
@@ -128,21 +117,20 @@ public final class SmartDownloadsManager {
             nextSongMetadataUptimeMs = SystemClock.uptimeMillis();
             return;
         }
-
         clearNextSongMetadata();
         applyMetadata(metadata, videoId);
     }
 
-    private static String getText(MediaMetadata metadata, String key) {
-        String text = metadata.getString(key);
+    private static String getText(MediaMetadata m, String key) {
+        String text = m.getString(key);
         return text == null ? "" : text.trim();
     }
 
-    private static boolean isOtherSong(String title, String artist, MediaMetadata metadata) {
+    private static boolean isOtherSong(String title, String artist, MediaMetadata m) {
         if (title.isEmpty()) return false;
-        String otherTitle = getText(metadata, MediaMetadata.METADATA_KEY_TITLE);
+        String otherTitle = getText(m, MediaMetadata.METADATA_KEY_TITLE);
         if (!otherTitle.isEmpty() && !otherTitle.equals(title)) return true;
-        String otherArtist = getText(metadata, MediaMetadata.METADATA_KEY_ARTIST);
+        String otherArtist = getText(m, MediaMetadata.METADATA_KEY_ARTIST);
         return !otherArtist.isEmpty() && !artist.isEmpty() && !otherArtist.equals(artist);
     }
 
@@ -156,13 +144,10 @@ public final class SmartDownloadsManager {
         if (nextSong == null) return;
         boolean ambiguous = nextSongMetadataIsAmbiguous;
         clearNextSongMetadata();
-
-        long waitedMs = SystemClock.uptimeMillis() - nextSongMetadataUptimeMs;
-        if (ambiguous || waitedMs > NEXT_SONG_METADATA_MAX_WAIT_MS || !VideoInformation.isVideoId(newVideoId)) {
-            Logger.printDebug(() -> "Held metadata dropped, ambiguous: " + ambiguous + " waited: " + waitedMs + "ms");
-            return;
+        long waited = SystemClock.uptimeMillis() - nextSongMetadataUptimeMs;
+        if (!ambiguous && waited <= NEXT_SONG_METADATA_MAX_WAIT_MS && VideoInformation.isVideoId(newVideoId)) {
+            applyMetadata(nextSong, newVideoId);
         }
-        applyMetadata(nextSong, newVideoId);
     }
 
     private void applyMetadata(MediaMetadata metadata, String videoId) {
@@ -173,7 +158,6 @@ public final class SmartDownloadsManager {
             metadataThumbnail = null;
             metadataArt = null;
         }
-
         String title = getText(metadata, MediaMetadata.METADATA_KEY_TITLE);
         String artist = getText(metadata, MediaMetadata.METADATA_KEY_ARTIST);
         if (!title.isEmpty()) metadataTitle = title;
@@ -186,14 +170,13 @@ public final class SmartDownloadsManager {
             metadataThumbnail = Bitmap.createScaledBitmap(art, THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX, true);
         }
 
-        String currentTitle = metadataTitle;
-        String currentArtist = metadataArtist;
-        Bitmap thumbnail = metadataThumbnail;
+        String curTitle = metadataTitle, curArtist = metadataArtist;
+        Bitmap thumb = metadataThumbnail;
         long now = System.currentTimeMillis();
         executor.execute(() -> {
             try {
-                store.recordOpened(videoId, now, currentTitle, currentArtist);
-                if (thumbnail != null) store.saveThumbnail(videoId, thumbnail);
+                store.recordOpened(videoId, now, curTitle, curArtist);
+                if (thumb != null) store.saveThumbnail(videoId, thumb);
             } catch (Exception ex) {
                 Logger.printException(() -> "recordOpened failure", ex);
             }
@@ -203,18 +186,17 @@ public final class SmartDownloadsManager {
     void onLikeClicked(@Nullable String serviceName, @Nullable String videoId) {
         boolean liked = SERVICE_LIKE.equals(serviceName);
         if (!liked && !SERVICE_REMOVE_LIKE.equals(serviceName) && !SERVICE_DISLIKE.equals(serviceName)) return;
-        String likedVideoId = videoId != null && VideoInformation.isVideoId(videoId)
-                ? videoId : VideoInformation.getVideoId();
-        if (!VideoInformation.isVideoId(likedVideoId)) return;
+        String likedId = videoId != null && VideoInformation.isVideoId(videoId) ? videoId : VideoInformation.getVideoId();
+        if (!VideoInformation.isVideoId(likedId)) return;
 
         executor.execute(() -> {
             try {
-                SmartDownloadTrack track = store.markLiked(likedVideoId, liked, System.currentTimeMillis(),
-                        getMetadataTitle(likedVideoId), getMetadataArtist(likedVideoId));
-                saveMetadataThumbnail(likedVideoId);
+                SmartDownloadTrack track = store.markLiked(likedId, liked, System.currentTimeMillis(),
+                        getMetadataTitle(likedId), getMetadataArtist(likedId));
+                saveMetadataThumbnail(likedId);
                 worker.reprioritize(store, getPlayThreshold());
                 if (liked && Settings.SMART_DOWNLOADS_LIKE_BOOST.get() && !track.isCached && !track.isExcluded) {
-                    queue(likedVideoId, SmartDownloadTrack.PRIORITY_CRITICAL, track.recommendationScore);
+                    queue(likedId, SmartDownloadTrack.PRIORITY_CRITICAL, track.recommendationScore);
                     Utils.showToastShort(str("morphe_music_smart_downloads_toast_queued_like"));
                 }
             } catch (Exception ex) {
@@ -231,10 +213,13 @@ public final class SmartDownloadsManager {
         lastPlaybackPositionMs = 0;
         countedCurrentPlay = false;
 
-        long now = System.currentTimeMillis();
-        if (Settings.SMART_DOWNLOADS.get() && now - lastMaintenanceMs >= MAINTENANCE_INTERVAL_MS) {
-            lastMaintenanceMs = now;
-            executor.execute(this::runMaintenance);
+        if (Settings.SMART_DOWNLOADS.get()) {
+            resumePendingQueue();
+            long now = System.currentTimeMillis();
+            if (now - lastMaintenanceMs >= MAINTENANCE_INTERVAL_MS) {
+                lastMaintenanceMs = now;
+                executor.execute(this::runMaintenance);
+            }
         }
     }
 
@@ -284,14 +269,16 @@ public final class SmartDownloadsManager {
     @Nullable private String getMetadataArtist(String videoId) { return videoId.equals(metadataVideoId) ? metadataArtist : null; }
 
     private void saveMetadataThumbnail(String videoId) {
-        Bitmap thumbnail = metadataThumbnail;
-        if (thumbnail != null && videoId.equals(metadataVideoId)) store.saveThumbnail(videoId, thumbnail);
+        Bitmap thumb = metadataThumbnail;
+        if (thumb != null && videoId.equals(metadataVideoId)) store.saveThumbnail(videoId, thumb);
     }
 
     private void queue(String videoId, int priority, double score) {
         store.markQualified(videoId, priority);
         worker.enqueue(videoId, priority, score);
     }
+
+    public void resumePendingQueue() { worker.resumeIfNeeded(); }
 
     public void requestDownload(String videoId) {
         requestDownload(videoId, null, null, SmartDownloadTrack.SOURCE_NORMAL);
@@ -309,12 +296,12 @@ public final class SmartDownloadsManager {
     public boolean cancelActiveDownload(String videoId) {
         worker.removeFromQueue(videoId);
         SmartDownloadTrack track = store.getTrack(videoId);
-        if (track != null && track.isDownloading) {
-            if (SmartDownloadsPatch.canRemoveTracks()) SmartDownloadsPatch.removeTrack(videoId);
-            store.markEvicted(videoId, str("morphe_music_smart_downloads_v4_reason_cancelled"));
-            return true;
+        if (track == null || !track.isDownloading || !SmartDownloadsPatch.canRemoveTracks()) {
+            return false;
         }
-        return false;
+        SmartDownloadsPatch.removeTrack(videoId);
+        store.markEvicted(videoId, str("morphe_music_smart_downloads_v4_reason_cancelled"));
+        return true;
     }
 
     public void saveRecommendationThumbnail(String videoId, @Nullable Bitmap thumbnail) {
@@ -352,20 +339,17 @@ public final class SmartDownloadsManager {
         }
     }
 
-    /** Removes opened (0/3) tracks from previous calendar days (>1h old), preserving >=1/3 tracks. */
     public int pruneUnplayedDaily() {
         Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, 0);
         cal.set(Calendar.MINUTE, 0);
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
-        long cutoff = Math.min(cal.getTimeInMillis(), System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1));
-        return store.removeUnplayedBefore(cutoff);
+        return store.removeUnplayedBefore(Math.min(cal.getTimeInMillis(),
+                System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1)));
     }
 
-    public int clearUnplayedOpened() {
-        return store.removeUnplayedBefore(Long.MAX_VALUE);
-    }
+    public int clearUnplayedOpened() { return store.removeUnplayedBefore(Long.MAX_VALUE); }
 
     private void runMaintenance() {
         try {
@@ -380,38 +364,43 @@ public final class SmartDownloadsManager {
                 resetNow();
                 return;
             }
-
             CleanupMode cleanupMode = getCleanupMode();
             if (cleanupMode == CleanupMode.NEVER) return;
 
             List<SmartDownloadTrack> tracks = store.getAllTracksSorted();
             if (cleanupMode == CleanupMode.AUTOMATIC) {
                 String reason = str("morphe_music_smart_downloads_reason_inactive", getInactivityDays());
-                for (SmartDownloadTrack track : SmartCleanupEngine.findInactiveTracks(
+                for (SmartDownloadTrack t : SmartCleanupEngine.findInactiveTracks(
                         tracks, getInactivityDays(), getStorageMode(), now)) {
-                    evictTrack(track.videoId, reason);
+                    evictTrack(t.videoId, reason);
                 }
                 tracks = store.getAllTracksSorted();
             }
-
             String reason = str("morphe_music_smart_downloads_reason_limits");
-            for (SmartDownloadTrack track : SmartCleanupEngine.findTracksOverLimits(
+            for (SmartDownloadTrack t : SmartCleanupEngine.findTracksOverLimits(
                     tracks, getMaxSongs(), getMaxStorageBytes(), getStorageMode(), false)) {
-                evictTrack(track.videoId, reason);
+                evictTrack(t.videoId, reason);
             }
         } catch (Exception ex) {
             Logger.printException(() -> "runMaintenance failure", ex);
         }
     }
 
+    private boolean hasRoomForNewTrack() {
+        long budget = SmartCleanupEngine.effectiveStorageBudgetBytes(getMaxStorageBytes(), getStorageMode());
+        return store.getCachedCount() < getMaxSongs()
+                && (store.getTotalCachedStorageBytes() + SmartDownloadTrack.DEFAULT_ESTIMATED_BYTES) <= budget;
+    }
+
     boolean makeRoomForNewTrack() {
+        if (hasRoomForNewTrack()) return true;
+        if (getCleanupMode() == CleanupMode.NEVER || !SmartDownloadsPatch.canRemoveTracks()) return false;
+
         List<SmartDownloadTrack> overLimits = SmartCleanupEngine.findTracksOverLimits(
                 store.getAllTracksSorted(), getMaxSongs(), getMaxStorageBytes(), getStorageMode(), true);
-        if (overLimits.isEmpty()) return true;
-        if (getCleanupMode() == CleanupMode.NEVER || !SmartDownloadsPatch.canRemoveTracks()) return false;
         String reason = str("morphe_music_smart_downloads_reason_limits");
         for (SmartDownloadTrack track : overLimits) evictTrack(track.videoId, reason);
-        return true;
+        return hasRoomForNewTrack();
     }
 
     public List<SmartDownloadTrack> getCleanupCandidates() {
