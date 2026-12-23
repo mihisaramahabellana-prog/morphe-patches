@@ -10,9 +10,7 @@ import static app.morphe.extension.shared.StringRef.str;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -270,7 +268,6 @@ public final class SmartDownloadsDashboard {
         rightCol.setOrientation(LinearLayout.VERTICAL);
         rightCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Top-right Active badge
         LinearLayout badgeWrapper = new LinearLayout(activity);
         badgeWrapper.setGravity(Gravity.END);
         statusPill = new LinearLayout(activity);
@@ -337,19 +334,23 @@ public final class SmartDownloadsDashboard {
         row.addView(createStatCard(
                 VectorIconDrawable.TYPE_MUSIC, ACCENT_PURPLE, 0x22A855F7,
                 statTotalValue, str("morphe_music_smart_downloads_v4_stat_total"),
-                false, v -> showAllTracksDialog()));
+                false, v -> SmartDownloadsSubScreens.showTotalSongsLibrary(
+                        activity, controller, () -> refreshDashboard(true), dialog::dismiss)));
         row.addView(createStatCard(
                 VectorIconDrawable.TYPE_DATABASE, ACCENT_GREEN, 0x2234D399,
                 statCacheValue, str("morphe_music_smart_downloads_v4_stat_cache"),
-                false, v -> controller.showCleanupPreview(activity, () -> refreshDashboard(true))));
+                false, v -> SmartDownloadsSubScreens.showStorageOverview(
+                        activity, controller, () -> refreshDashboard(true))));
         row.addView(createStatCard(
                 VectorIconDrawable.TYPE_PIN, ACCENT_BLUE, 0x2238BDF8,
                 statPinnedValue, str("morphe_music_smart_downloads_v4_stat_pinned"),
-                false, v -> showAllTracksDialog()));
+                false, v -> SmartDownloadsSubScreens.showPinnedSongs(
+                        activity, controller, () -> refreshDashboard(true))));
         row.addView(createStatCard(
                 VectorIconDrawable.TYPE_QUEUE, ACCENT_PINK, 0x22F472B6,
                 statQueuedValue, str("morphe_music_smart_downloads_v4_stat_queued"),
-                true, v -> showAllTracksDialog()));
+                true, v -> SmartDownloadsSubScreens.showQueueManager(
+                        activity, controller, () -> refreshDashboard(true))));
 
         return row;
     }
@@ -634,7 +635,6 @@ public final class SmartDownloadsDashboard {
         lp.setMarginEnd(Dim.dp(10));
         card.setLayoutParams(lp);
 
-        // Artwork + top-right match badge
         FrameLayout artFrame = new FrameLayout(activity);
         LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(116));
@@ -671,7 +671,6 @@ public final class SmartDownloadsDashboard {
 
         card.addView(artFrame);
 
-        // Title + Artist + 3-dot overflow
         LinearLayout metaRow = new LinearLayout(activity);
         metaRow.setOrientation(LinearLayout.HORIZONTAL);
         metaRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -708,7 +707,6 @@ public final class SmartDownloadsDashboard {
 
         card.addView(metaRow);
 
-        // White pill Download CTA
         LinearLayout downloadBtn = new LinearLayout(activity);
         downloadBtn.setOrientation(LinearLayout.HORIZONTAL);
         downloadBtn.setGravity(Gravity.CENTER);
@@ -763,7 +761,6 @@ public final class SmartDownloadsDashboard {
         row.setPadding(Dim.dp(2), Dim.dp(8), Dim.dp(2), Dim.dp(8));
         row.setOnClickListener(v -> controller.showTrackActions(activity, track, () -> refreshDashboard(false)));
 
-        // Cover art
         FrameLayout thumbBox = new FrameLayout(activity);
         int thumbSize = Dim.dp(48);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(thumbSize, thumbSize);
@@ -786,7 +783,6 @@ public final class SmartDownloadsDashboard {
         });
         row.addView(thumbBox);
 
-        // Title + Artist
         LinearLayout infoCol = new LinearLayout(activity);
         infoCol.setOrientation(LinearLayout.VERTICAL);
         infoCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -810,7 +806,6 @@ public final class SmartDownloadsDashboard {
 
         row.addView(infoCol);
 
-        // Status column
         LinearLayout statusCol = new LinearLayout(activity);
         statusCol.setOrientation(LinearLayout.VERTICAL);
         statusCol.setGravity(Gravity.END);
@@ -1112,21 +1107,18 @@ public final class SmartDownloadsDashboard {
             paint.setColor(BG_BASE);
             canvas.drawRect(0, 0, w, h, paint);
 
-            // Top-left blue glow
             paint.setShader(new RadialGradient(
                     w * 0.25f, h * 0.14f, w * 0.65f,
                     new int[]{0x442563EB, 0x1A4F46E5, 0x0007070D},
                     new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, w, h * 0.45f, paint);
 
-            // Right magenta/purple wave aura
             paint.setShader(new RadialGradient(
                     w * 0.78f, h * 0.22f, w * 0.65f,
                     new int[]{0x40A855F7, 0x26DB2777, 0x0007070D},
                     new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, w, h * 0.50f, paint);
 
-            // Soft flowing translucent ribbon curve
             wavePath.reset();
             wavePath.moveTo(0, h * 0.21f);
             wavePath.cubicTo(w * 0.30f, h * 0.14f, w * 0.60f, h * 0.29f, w, h * 0.18f);
@@ -1176,7 +1168,6 @@ public final class SmartDownloadsDashboard {
             paint.setColor(0x7093C5FD);
             canvas.drawCircle(cx, cy, r - Dim.dp(2), paint);
 
-            // Download icon inside orb
             paint.setColor(TEXT_PRIMARY);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
@@ -1380,11 +1371,14 @@ public final class SmartDownloadsDashboard {
                 }
                 case TYPE_SETTINGS -> {
                     paint.setStyle(Paint.Style.STROKE);
-                    canvas.drawCircle(12 * sx, 12 * sy, 3.5f * sx, paint);
-                    for (int a = 0; a < 360; a += 45) {
+                    paint.setStrokeWidth(1.9f * sx);
+                    canvas.drawCircle(12 * sx, 12 * sy, 3.2f * sx, paint);
+                    canvas.drawCircle(12 * sx, 12 * sy, 6.4f * sx, paint);
+                    paint.setStrokeWidth(2.6f * sx);
+                    for (int a = 0; a < 360; a += 60) {
                         double rad = Math.toRadians(a);
-                        float x1 = (float) (12 + Math.cos(rad) * 6.5) * sx;
-                        float y1 = (float) (12 + Math.sin(rad) * 6.5) * sy;
+                        float x1 = (float) (12 + Math.cos(rad) * 6.8) * sx;
+                        float y1 = (float) (12 + Math.sin(rad) * 6.8) * sy;
                         float x2 = (float) (12 + Math.cos(rad) * 9.0) * sx;
                         float y2 = (float) (12 + Math.sin(rad) * 9.0) * sy;
                         canvas.drawLine(x1, y1, x2, y2, paint);
