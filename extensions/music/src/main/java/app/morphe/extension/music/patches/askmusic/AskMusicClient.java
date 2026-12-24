@@ -55,14 +55,17 @@ import app.morphe.extension.music.shared.VideoInformation;
 import app.morphe.extension.music.shared.metadata.MetadataRules;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.patches.OfflineVideoExporter;
 import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.requests.UrlEncoding;
+import app.morphe.extension.shared.utils.JsonUtils;
 
 final class AskMusicClient {
 
     private static final int MAX_CONTEXT_TURNS = 8;
     private static final int MAX_SEARCH_RESULTS = 8;
     private static final int MAX_LYRICS_CHARACTERS = 3500;
+    private static final int MAX_CACHED_IN_PROMPT = 30;
     private static final int MIN_TRACKS = 5;
     private static final int MAX_TRACKS = 30;
     private static final long BYTES_PER_MB = 1024L * 1024L;
@@ -113,7 +116,15 @@ final class AskMusicClient {
             if none matches.
             When lyrics are given below, mode is chat, message is a short introduction, lyricsMeaning explains \
             the lyrics, and showMeaningFirst is true if the user asked for the meaning.
-            memory is one short new fact about the tastes of the user worth remembering, or empty.
+            memory is one short NEW lasting taste fact (artist, language, genre, rule), or empty. \
+            Never repeat anything already in Memory. Leave empty for one-off moods, weather, or search/download requests.
+            """;
+
+    private static final String CONSOLIDATE_PROMPT = """
+            Merge these permanent music tastes and daily notes into one clean permanent memory.
+            Keep ONLY lasting tastes (favorite artists, languages, genres, rules).
+            Remove duplicates, similar wording, temporary moods, weather requests, and one-off song lookups.
+            Answer with only JSON: {"summary": "2 short sentences max", "memories": ["up to 12 short items"]}
             """;
 
     private static final String SOUND_FX_PROMPT = """
@@ -138,7 +149,10 @@ final class AskMusicClient {
             "download_all" (queue all picked playlist tracks with verified videoIds), \
             "pin", "unpin", "pause", or "resume". Only act when the user asks. \
             For "download", "pin", or "unpin", leave "videoId" empty for Playing now/picked song, \
-            or use an exact verified videoId from below. Never delete or reset downloads.
+            or use an exact verified videoId from below. Never delete or reset downloads. \
+            For questions about whether a song is downloaded, check its [downloaded=yes/no] tag \
+            (source=smart or source=manual) and cachedTracks. For first/last downloaded song, \
+            use ONLY firstDownloaded and lastDownloaded below. Never guess from Playing now.
             """;
 
     private static final String[] SOUND_FX_EFFECT_KEYS = {"eq", "bass", "megaBass", "beatBlast", "vocalClarity",
@@ -161,13 +175,17 @@ final class AskMusicClient {
     }
 
     static Reply reply(List<Turn> chat, String memory) throws IOException, JSONException {
+        consolidateMemoryIfNeeded();
+        String fullMemory = AskMusicStore.loadMemoryPromptWithDaily();
+        if (fullMemory.isEmpty()) fullMemory = memory;
+
         List<Turn> turns = chat.subList(Math.max(0, chat.size() - MAX_CONTEXT_TURNS), chat.size());
         String conversation = conversation(turns);
         Turn last = turns.get(turns.size() - 1);
 
         Track playing = playingTrack();
         String playingLine = playing == null ? "" : "\nPlaying now: " + playing.label()
-                + " [videoId: " + playing.videoId() + "]\n";
+                + " [videoId: " + playing.videoId() + "]" + trackStatusTag(playing.videoId()) + '\n';
 
         JSONObject lookup = requestJson(LOOKUP_PROMPT + playingLine + "\nConversation:\n" + conversation, null);
         String search = lookup.optString("search").trim();
@@ -190,7 +208,7 @@ final class AskMusicClient {
         prompt.append(chat.size() == 1 ? "\nFirst turn: yes\n" : "\nFirst turn: no\n");
         if (SoundFxEngine.isAvailable()) prompt.append(soundFxPrompt());
         prompt.append(smartDownloadsPrompt());
-        if (!memory.isEmpty()) prompt.append("\nMemory of the user, only for their tastes:\n").append(memory).append('\n');
+        if (!fullMemory.isEmpty()) prompt.append("\nMemory of the user, only for their tastes:\n").append(fullMemory).append('\n');
 
         Set<String> videoIds = new HashSet<>();
         if (playing != null) videoIds.add(playing.videoId());
@@ -198,7 +216,7 @@ final class AskMusicClient {
         if (!results.isEmpty()) {
             prompt.append("\nYouTube Music results for \"").append(search).append("\", which can be unrelated:\n");
             for (SearchHit hit : results) {
-                prompt.append("- ").append(hit.promptLine()).append('\n');
+                prompt.append("- ").append(hit.promptLine()).append(trackStatusTag(hit.videoId())).append('\n');
                 videoIds.add(hit.videoId());
             }
         }
@@ -228,28 +246,99 @@ final class AskMusicClient {
         return reply;
     }
 
+    private static void consolidateMemoryIfNeeded() {
+        AskMusicStore.ConsolidationInput in = AskMusicStore.getConsolidationInputIfNeeded();
+        if (in == null) return;
+        try {
+            StringBuilder sb = new StringBuilder(CONSOLIDATE_PROMPT);
+            if (!in.permanent().isEmpty()) {
+                sb.append("\nPermanent:\n");
+                for (String m : in.permanent()) sb.append("- ").append(m).append('\n');
+            }
+            sb.append("\nDaily notes:\n");
+            for (String d : in.daily()) sb.append("- ").append(d).append('\n');
+
+            JSONObject res = requestJson(sb.toString(), null);
+            List<String> merged = JsonUtils.strings(res.optJSONArray("memories"));
+            String summary = res.optString("summary", in.summary()).trim();
+            AskMusicStore.applyConsolidation(summary, merged);
+        } catch (Exception ex) {
+            Logger.printDebug(() -> "Memory consolidation skipped: " + ex.getMessage());
+        }
+    }
+
+    private static String trackStatusTag(String videoId) {
+        try {
+            SmartDownloadsManager m = SmartDownloadsManager.getInstance();
+            SmartDownloadTrack t = m.getTrack(videoId);
+            boolean smart = t != null && t.isCached;
+            boolean downloading = t != null && t.isDownloading;
+            boolean pinned = t != null && t.isPinned;
+            boolean offline = OfflineVideoExporter.isExportable(videoId);
+
+            StringBuilder sb = new StringBuilder(" [downloaded=").append(smart || offline ? "yes" : "no");
+            if (smart) sb.append(", source=smart");
+            else if (offline) sb.append(", source=manual");
+            if (downloading) sb.append(", downloading=yes");
+            if (pinned) sb.append(", pinned=yes");
+            return sb.append(']').toString();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private static String smartDownloadsPrompt() {
         try {
             SmartDownloadsManager m = SmartDownloadsManager.getInstance();
+            List<SmartDownloadTrack> all = m.getAllTracksSorted();
+            List<SmartDownloadTrack> cached = new ArrayList<>();
+            List<String> pinned = new ArrayList<>();
+            List<String> downloading = new ArrayList<>();
+            SmartDownloadTrack first = null, last = null;
+
+            for (SmartDownloadTrack t : all) {
+                if (t.isCached) {
+                    cached.add(t);
+                    if (first == null || (t.cachedAtMs > 0 && (first.cachedAtMs <= 0 || t.cachedAtMs < first.cachedAtMs))) first = t;
+                    if (last == null || t.cachedAtMs > last.cachedAtMs) last = t;
+                }
+                if (t.isPinned && pinned.size() < 10) pinned.add(t.displayName());
+                if (t.isDownloading && downloading.size() < 5) downloading.add(t.displayName());
+            }
+            cached.sort((a, b) -> Long.compare(b.cachedAtMs, a.cachedAtMs));
+
             StringBuilder sb = new StringBuilder(SMART_DOWNLOADS_PROMPT);
             sb.append("\nSmart Downloads status: ")
                     .append(Settings.SMART_DOWNLOADS.get() ? "active" : "paused")
-                    .append(", cached=").append(m.getCachedCount()).append('/').append(SmartDownloadsManager.getMaxSongs())
+                    .append(", cached=").append(cached.size()).append('/').append(SmartDownloadsManager.getMaxSongs())
                     .append(", storage=").append(m.getUsedStorageBytes() / BYTES_PER_MB)
                     .append('/').append(SmartDownloadsManager.getMaxStorageBytes() / BYTES_PER_MB).append("MB")
                     .append(", pinned=").append(m.getPinnedCount())
                     .append(", queued=").append(m.getPendingCount() + m.getDownloadingCount())
-                    .append(", wifiOnly=").append(Settings.SMART_DOWNLOADS_WIFI_ONLY.get());
+                    .append(", wifiOnly=").append(Settings.SMART_DOWNLOADS_WIFI_ONLY.get())
+                    .append(", firstDownloaded=").append(first != null ? first.displayName() : "none")
+                    .append(", lastDownloaded=").append(last != null ? last.displayName() : "none")
+                    .append(", cachedTracks=[");
+            for (int i = 0; i < Math.min(MAX_CACHED_IN_PROMPT, cached.size()); i++) {
+                if (i > 0) sb.append("; ");
+                sb.append(cached.get(i).displayName());
+            }
+            sb.append(']');
+
+            if (!pinned.isEmpty()) sb.append(", pinnedTracks=[").append(String.join("; ", pinned)).append(']');
+            if (!downloading.isEmpty()) sb.append(", downloading=[").append(String.join("; ", downloading)).append(']');
 
             SmartTasteProfile profile = SmartTasteAnalyzer.analyze(
-                    m.getAllTracksSorted(), SmartRecommendationEngine.getInstance().getFeedback());
+                    all, SmartRecommendationEngine.getInstance().getFeedback());
             if (!profile.topArtists.isEmpty()) {
                 sb.append(", topArtists=");
-                int n = Math.min(5, profile.topArtists.size());
-                for (int i = 0; i < n; i++) {
+                for (int i = 0; i < Math.min(5, profile.topArtists.size()); i++) {
                     if (i > 0) sb.append(", ");
                     sb.append(profile.topArtists.get(i).artist);
                 }
+            }
+            if (!profile.recurringStyleTokens.isEmpty()) {
+                sb.append(", styles=").append(String.join(", ", profile.recurringStyleTokens));
             }
             return sb.append('\n').toString();
         } catch (Exception ex) {
@@ -283,20 +372,14 @@ final class AskMusicClient {
                         }
                     }
                     if (queued > 0) {
-                        if (!Settings.SMART_DOWNLOADS.get()) {
-                            Settings.SMART_DOWNLOADS.save(true);
-                            m.resumePendingQueue();
-                        }
+                        if (!Settings.SMART_DOWNLOADS.get()) { Settings.SMART_DOWNLOADS.save(true); m.resumePendingQueue(); }
                         Utils.showToastShort(str("morphe_music_smart_downloads_v4_rec_toast_queued"));
                     }
                 }
                 case "download" -> {
                     Track t = resolveTargetTrack(sd, tracks, playing, allowedIds);
                     if (t == null) return;
-                    if (!Settings.SMART_DOWNLOADS.get()) {
-                        Settings.SMART_DOWNLOADS.save(true);
-                        m.resumePendingQueue();
-                    }
+                    if (!Settings.SMART_DOWNLOADS.get()) { Settings.SMART_DOWNLOADS.save(true); m.resumePendingQueue(); }
                     m.requestDownload(t.videoId(), t.title(), t.artist(), SmartDownloadTrack.SOURCE_TASTE_AI);
                     Utils.showToastShort(str("morphe_music_smart_downloads_v4_rec_toast_queued"));
                 }
@@ -304,11 +387,8 @@ final class AskMusicClient {
                     Track t = resolveTargetTrack(sd, tracks, playing, allowedIds);
                     if (t == null) return;
                     boolean wantPin = "pin".equals(action);
-                    if (m.isPinned(t.videoId()) != wantPin) {
-                        m.togglePin(t.videoId(), t.title(), t.artist());
-                    }
-                    Utils.showToastShort(str(wantPin
-                            ? "morphe_music_smart_downloads_toast_pinned"
+                    if (m.isPinned(t.videoId()) != wantPin) m.togglePin(t.videoId(), t.title(), t.artist());
+                    Utils.showToastShort(str(wantPin ? "morphe_music_smart_downloads_toast_pinned"
                             : "morphe_music_smart_downloads_toast_unpinned"));
                 }
                 default -> {}
@@ -365,13 +445,11 @@ final class AskMusicClient {
             case "reset" -> {
                 profile.resetToFlat();
                 profile.enabled = false;
-                changes.add(new SoundSetting(str("morphe_music_sound_studio_effects"),
-                        str("morphe_music_sound_studio_off")));
+                changes.add(new SoundSetting(str("morphe_music_sound_studio_effects"), str("morphe_music_sound_studio_off")));
             }
             default -> { return null; }
         }
         Utils.runOnMainThread(() -> SoundFxEngine.applyAndSave(profile));
-
         String track = fx.optString("track").trim();
         if (track.isEmpty()) {
             Track song = tracks.size() == 1 ? tracks.get(0) : playingTrack();
@@ -383,9 +461,7 @@ final class AskMusicClient {
 
     private static void changeSoundFx(JSONObject fx, SoundFxProfile profile, List<SoundSetting> changes) {
         boolean presetApplied = profile.applyPreset(fx.optString("preset").trim());
-        if (presetApplied) {
-            changes.add(new SoundSetting(str("morphe_music_sound_studio_presets"), SoundFxDialog.presetName(profile.preset)));
-        }
+        if (presetApplied) changes.add(new SoundSetting(str("morphe_music_sound_studio_presets"), SoundFxDialog.presetName(profile.preset)));
         fx.remove("preset");
         fx.remove("enabled");
         profile.readJson(fx);
