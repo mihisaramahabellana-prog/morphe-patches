@@ -643,7 +643,7 @@ final class AskMusicStudioDialog {
         Utils.runOnBackgroundThread(() -> {
             try {
                 Reply reply = AskMusicClient.reply(chat, AskMusicStore.loadMemory().toPrompt());
-                if (!reply.memory().isEmpty()) AskMusicStore.addMemory(reply.memory());
+                if (!reply.memory().isEmpty()) AskMusicStore.addDailyMemory(reply.memory());
                 Utils.runOnMainThread(() -> onReply(reply, playReply));
             } catch (Exception ex) {
                 Logger.printInfo(() -> "Ask Music reply failed", ex);
