@@ -1634,18 +1634,16 @@ Storage
     <string name="morphe_music_smart_downloads_activity_taste_ai">Smart Taste AI</string>
     <string name="morphe_music_smart_downloads_v4_status_active">Active</string>
     <string name="morphe_music_smart_downloads_v4_status_paused">Paused</string>
-    <string name="morphe_music_smart_downloads_v4_hero_title">Smart Downloads</string>
-    <string name="morphe_music_smart_downloads_v4_hero_subtitle">"Your favourite music,
-always ready offline"</string>
-    <string name="morphe_music_smart_downloads_v4_stat_total">Total songs</string>
+    <string name="morphe_music_smart_downloads_v4_hero_title">Smart downloads</string>
+    <string name="morphe_music_smart_downloads_v4_hero_subtitle">Your favourite music, always ready offline</string>
+    <string name="morphe_music_smart_downloads_v4_stat_total">Downloaded</string>
     <string name="morphe_music_smart_downloads_v4_stat_cache">Cache used</string>
     <string name="morphe_music_smart_downloads_v4_stat_pinned">Pinned</string>
     <string name="morphe_music_smart_downloads_v4_stat_queued">Queued</string>
     <string name="morphe_music_smart_downloads_v4_stat_mb_format">%s MB</string>
-    <string name="morphe_music_smart_downloads_v4_rec_title">Smart Recommendations</string>
-    <string name="morphe_music_smart_downloads_v4_rec_subtitle">Based on your listening behaviour</string>
+    <string name="morphe_music_smart_downloads_v4_rec_title">Smart recommendations</string>
     <string name="morphe_music_smart_downloads_v4_rec_download">Download</string>
-    <string name="morphe_music_smart_downloads_v4_rec_match_format">%s%% ♥</string>
+    <string name="morphe_music_smart_downloads_v4_rec_match_format">%s%%</string>
     <string name="morphe_music_smart_downloads_v4_rec_empty">Play a few songs so Smart Taste AI can learn your taste and suggest tracks</string>
     <string name="morphe_music_smart_downloads_v4_rec_loading">Finding songs for your taste…</string>
     <string name="morphe_music_smart_downloads_v4_rec_refresh">Refresh suggestions</string>
@@ -1657,7 +1655,7 @@ always ready offline"</string>
     <string name="morphe_music_smart_downloads_rec_reason_artist">Inspired by %s</string>
     <string name="morphe_music_smart_downloads_rec_reason_taste">Matches your listening taste</string>
     <string name="morphe_music_smart_downloads_rec_reason_local">From your recent plays</string>
-    <string name="morphe_music_smart_downloads_v4_recent_title">Recent Activity</string>
+    <string name="morphe_music_smart_downloads_v4_recent_title">Recent activity</string>
     <string name="morphe_music_smart_downloads_v4_see_all">See all →</string>
     <string name="morphe_music_smart_downloads_v4_state_cached">Cached</string>
     <string name="morphe_music_smart_downloads_v4_state_downloading">Downloading…</string>
@@ -1668,6 +1666,7 @@ always ready offline"</string>
     <string name="morphe_music_smart_downloads_v4_time_day_ago">%sd ago</string>
     <string name="morphe_music_smart_downloads_v4_btn_backup">Backup</string>
     <string name="morphe_music_smart_downloads_v4_btn_restore">Restore</string>
+    <string name="morphe_music_smart_downloads_v4_settings_btn">Settings</string>
     <string name="morphe_music_smart_downloads_v4_menu_sync">Sync offline storage</string>
     <string name="morphe_music_smart_downloads_v4_menu_refresh_ai">Refresh recommendations</string>
     <string name="morphe_music_smart_downloads_v4_menu_cleanup">Clean up storage</string>
@@ -1726,7 +1725,6 @@ always ready offline"</string>
     <string name="morphe_music_smart_downloads_v4_toast_cleared_unplayed">Cleared %s skipped songs</string>
     <string name="morphe_music_smart_downloads_v4_queue_clear_unplayed">Clear 0/3</string>
     <string name="morphe_music_smart_downloads_v4_listening_opened_today">Opened • Clears tonight</string>
-    
     <!-- misc.assistant.settingsAssistantPatch -->
     <string name="morphe_settings_assistant_hint">e.g. hide the upgrade button, show lyrics, skip sponsored segments</string>
     <string name="morphe_settings_assistant_offtopic_note">I only find settings to customize and mod the YouTube Music app. Try something like \"hide the upgrade button\" or \"show lyrics\"</string>
