@@ -12,9 +12,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -43,6 +41,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -62,21 +61,19 @@ import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
 
 /**
- * Smart Downloads V4 full-screen dark liquid-glass dashboard.
+ * Smart Downloads V4 native-style dark dashboard.
  */
 public final class SmartDownloadsDashboard {
 
-    private static final int BG_BASE = 0xFF07070D;
+    private static final int BG_BASE = 0xFF0F0F0F;
+    private static final int SURFACE_PILL = 0xFF232326;
     private static final int TEXT_PRIMARY = 0xFFFFFFFF;
-    private static final int TEXT_SECONDARY = 0xFFA1A1AA;
+    private static final int TEXT_SECONDARY = 0xFFAAAAAA;
     private static final int TEXT_MUTED = 0xFF71717A;
-    private static final int ACCENT_PURPLE = 0xFFA855F7;
+    private static final int ACCENT_ORANGE = 0xFFFF6D00;
     private static final int ACCENT_GREEN = 0xFF34D399;
     private static final int ACCENT_BLUE = 0xFF38BDF8;
-    private static final int ACCENT_PINK = 0xFFF472B6;
-    private static final int ACCENT_AMBER = 0xFFFBBF24;
     private static final int ACCENT_RED = 0xFFF87171;
-    private static final int LINK_BLUE = 0xFF93C5FD;
     private static final int MAX_RECENT_PREVIEW = 4;
 
     private final Activity activity;
@@ -84,11 +81,11 @@ public final class SmartDownloadsDashboard {
     private final SmartDownloadsDashboardController controller = new SmartDownloadsDashboardController();
 
     private EditText searchInput;
-    private LinearLayout searchContainer, statusPill, recommendationsContainer, recentActivityContainer;
-    private TextView statusPillText, statTotalValue, statCacheValue, statPinnedValue, statQueuedValue;
-    private View statusDot;
+    private LinearLayout searchContainer, recommendationsContainer, recentActivityContainer;
+    private TextView statTotalValue, statCacheValue, statPinnedValue, statQueuedValue;
+    private Switch masterSwitch;
     private String currentQuery = "";
-    private boolean loadingRecommendations;
+    private boolean loadingRecommendations, updatingSwitch;
     @Nullable private DashboardState latestState;
 
     private SmartDownloadsDashboard(Activity activity) {
@@ -96,16 +93,14 @@ public final class SmartDownloadsDashboard {
         this.dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
     }
 
-    public static void show(Activity activity) {
-        new SmartDownloadsDashboard(activity).open();
-    }
+    public static void show(Activity activity) { new SmartDownloadsDashboard(activity).open(); }
 
     private void open() {
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(BG_BASE);
-            window.setNavigationBarColor(BG_BASE);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(BG_BASE);
+            w.setNavigationBarColor(BG_BASE);
         }
         dialog.setContentView(buildRootView());
         dialog.show();
@@ -113,18 +108,16 @@ public final class SmartDownloadsDashboard {
         refreshRecommendations(false);
     }
 
-    private boolean isAlive() {
-        return dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed();
-    }
+    private boolean isAlive() { return dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed(); }
 
     private View buildRootView() {
         FrameLayout root = new FrameLayout(activity);
-        root.setBackground(new AuraBackdropDrawable());
+        root.setBackground(new WarmBackdropDrawable());
 
-        LinearLayout mainCol = new LinearLayout(activity);
-        mainCol.setOrientation(LinearLayout.VERTICAL);
-        mainCol.addView(buildTopAppBar());
-        mainCol.addView(buildSearchContainer());
+        LinearLayout main = new LinearLayout(activity);
+        main.setOrientation(LinearLayout.VERTICAL);
+        main.addView(buildTopAppBar());
+        main.addView(buildSearchContainer());
 
         ScrollView scroll = new ScrollView(activity);
         scroll.setVerticalScrollBarEnabled(false);
@@ -132,32 +125,30 @@ public final class SmartDownloadsDashboard {
 
         LinearLayout body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(Dim.dp(16), Dim.dp(4), Dim.dp(16), Dim.dp(20));
-        body.addView(buildHeroSection());
+        body.setPadding(Dim.dp(16), Dim.dp(6), Dim.dp(16), Dim.dp(18));
+        body.addView(buildToggleHeader());
         body.addView(buildSummaryRow());
         body.addView(buildRecommendationsSection());
         body.addView(buildRecentActivitySection());
         scroll.addView(body);
 
-        mainCol.addView(scroll);
-        mainCol.addView(buildBottomBar());
-        root.addView(mainCol, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        main.addView(scroll);
+        main.addView(buildBottomBar());
+        root.addView(main, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         return root;
     }
 
     private View buildTopAppBar() {
         LinearLayout bar = new LinearLayout(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(Dim.dp(8), Dim.dp(10), Dim.dp(8), Dim.dp(6));
-        bar.addView(iconBtn(VectorIconDrawable.TYPE_BACK, TEXT_PRIMARY, v -> dialog.dismiss()));
-
+        bar.setPadding(Dim.dp(8), Dim.dp(10), Dim.dp(8), Dim.dp(4));
+        bar.addView(iconBtn(VectorIconDrawable.TYPE_BACK, v -> dialog.dismiss()));
         TextView title = tv(str("morphe_music_smart_downloads_dashboard_title"), 20, TEXT_PRIMARY, true);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tLp.setMarginStart(Dim.dp(8));
         bar.addView(title, tLp);
-
-        bar.addView(iconBtn(VectorIconDrawable.TYPE_SEARCH, TEXT_PRIMARY, v -> toggleSearchBar()));
-        bar.addView(iconBtn(VectorIconDrawable.TYPE_OVERFLOW, TEXT_PRIMARY, v -> showOverflowMenu()));
+        bar.addView(iconBtn(VectorIconDrawable.TYPE_SEARCH, v -> toggleSearchBar()));
+        bar.addView(iconBtn(VectorIconDrawable.TYPE_OVERFLOW, v -> showOverflowMenu()));
         return bar;
     }
 
@@ -168,7 +159,7 @@ public final class SmartDownloadsDashboard {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(Dim.dp(16), Dim.dp(2), Dim.dp(16), Dim.dp(8));
         searchContainer.setLayoutParams(lp);
-        searchContainer.setBackground(glass(14, 0x1AFFFFFF, 0x2EFFFFFF));
+        searchContainer.setBackground(pillBg(14, SURFACE_PILL, 0x24FFFFFF));
         searchContainer.setPadding(Dim.dp(12), Dim.dp(4), Dim.dp(12), Dim.dp(4));
 
         searchInput = new EditText(activity);
@@ -203,135 +194,89 @@ public final class SmartDownloadsDashboard {
         else searchInput.requestFocus();
     }
 
-    private View buildHeroSection() {
-        LinearLayout hero = new LinearLayout(activity);
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setPadding(Dim.dp(4), Dim.dp(10), Dim.dp(4), Dim.dp(18));
+    private View buildToggleHeader() {
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Dim.dp(6), 0, Dim.dp(18));
 
-        View orb = new View(activity);
-        orb.setBackground(new HeroOrbDrawable());
-        LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(Dim.dp(92), Dim.dp(92));
-        oLp.setMarginEnd(Dim.dp(16));
-        hero.addView(orb, oLp);
+        LinearLayout left = new LinearLayout(activity);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        left.addView(tv(str("morphe_music_smart_downloads_v4_hero_title"), 16, TEXT_PRIMARY, true));
+        TextView sub = tv(str("morphe_music_smart_downloads_v4_hero_subtitle"), 13, TEXT_SECONDARY, false);
+        sub.setPadding(0, Dim.dp(2), Dim.dp(10), 0);
+        left.addView(sub);
+        row.addView(left);
 
-        LinearLayout right = new LinearLayout(activity);
-        right.setOrientation(LinearLayout.VERTICAL);
-        right.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout badgeWrap = new LinearLayout(activity);
-        badgeWrap.setGravity(Gravity.END);
-        statusPill = new LinearLayout(activity);
-        statusPill.setGravity(Gravity.CENTER_VERTICAL);
-        statusPill.setPadding(Dim.dp(10), Dim.dp(4), Dim.dp(12), Dim.dp(4));
-        statusPill.setOnClickListener(v -> {
-            controller.setSmartDownloadsEnabled(!Settings.SMART_DOWNLOADS.get());
+        masterSwitch = new Switch(activity);
+        masterSwitch.setChecked(Settings.SMART_DOWNLOADS.get());
+        masterSwitch.setThumbTintList(ColorStateList.valueOf(TEXT_PRIMARY));
+        masterSwitch.setTrackTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{ACCENT_ORANGE, 0xFF3F3F46}));
+        masterSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (updatingSwitch) return;
+            controller.setSmartDownloadsEnabled(checked);
             refreshDashboard(false);
         });
-
-        statusDot = new View(activity);
-        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(Dim.dp(7), Dim.dp(7));
-        dLp.setMarginEnd(Dim.dp(6));
-        statusPill.addView(statusDot, dLp);
-        statusPillText = tv("", 12, ACCENT_GREEN, true);
-        statusPill.addView(statusPillText);
-        badgeWrap.addView(statusPill);
-        right.addView(badgeWrap);
-
-        TextView heroTitle = tv(str("morphe_music_smart_downloads_v4_hero_title"), 20, TEXT_PRIMARY, true);
-        heroTitle.setPadding(0, Dim.dp(6), 0, Dim.dp(4));
-        right.addView(heroTitle);
-
-        TextView heroSub = tv(str("morphe_music_smart_downloads_v4_hero_subtitle"), 13, 0xFFD4D4D8, false);
-        heroSub.setLineSpacing(Dim.dp(2), 1f);
-        right.addView(heroSub);
-
-        hero.addView(right);
-        return hero;
+        row.addView(masterSwitch);
+        return row;
     }
 
     private View buildSummaryRow() {
         LinearLayout row = new LinearLayout(activity);
         row.setWeightSum(4f);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.bottomMargin = Dim.dp(18);
-        row.setLayoutParams(rowLp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Dim.dp(22);
+        row.setLayoutParams(lp);
 
-        statTotalValue = tv("0", 18, TEXT_PRIMARY, true);
-        statCacheValue = tv("0", 18, TEXT_PRIMARY, true);
-        statPinnedValue = tv("0", 18, TEXT_PRIMARY, true);
-        statQueuedValue = tv("0", 18, TEXT_PRIMARY, true);
+        statTotalValue = tv("0", 20, TEXT_PRIMARY, true);
+        statCacheValue = tv("0", 20, TEXT_PRIMARY, true);
+        statPinnedValue = tv("0", 20, TEXT_PRIMARY, true);
+        statQueuedValue = tv("0", 20, TEXT_PRIMARY, true);
 
-        row.addView(statCard(VectorIconDrawable.TYPE_MUSIC, ACCENT_PURPLE, 0x22A855F7, statTotalValue,
-                str("morphe_music_smart_downloads_v4_stat_total"), false,
+        row.addView(statItem(VectorIconDrawable.TYPE_MUSIC, statTotalValue, str("morphe_music_smart_downloads_v4_stat_total"),
                 v -> SmartDownloadsSubScreens.showTotalSongsLibrary(activity, controller, () -> refreshDashboard(true), dialog::dismiss)));
-        row.addView(statCard(VectorIconDrawable.TYPE_DATABASE, ACCENT_GREEN, 0x2234D399, statCacheValue,
-                str("morphe_music_smart_downloads_v4_stat_cache"), false,
+        row.addView(statItem(VectorIconDrawable.TYPE_DATABASE, statCacheValue, str("morphe_music_smart_downloads_v4_stat_cache"),
                 v -> SmartDownloadsSubScreens.showStorageOverview(activity, controller, () -> refreshDashboard(true))));
-        row.addView(statCard(VectorIconDrawable.TYPE_PIN, ACCENT_BLUE, 0x2238BDF8, statPinnedValue,
-                str("morphe_music_smart_downloads_v4_stat_pinned"), false,
+        row.addView(statItem(VectorIconDrawable.TYPE_PIN, statPinnedValue, str("morphe_music_smart_downloads_v4_stat_pinned"),
                 v -> SmartDownloadsSubScreens.showPinnedSongs(activity, controller, () -> refreshDashboard(true))));
-        row.addView(statCard(VectorIconDrawable.TYPE_QUEUE, ACCENT_PINK, 0x22F472B6, statQueuedValue,
-                str("morphe_music_smart_downloads_v4_stat_queued"), true,
+        row.addView(statItem(VectorIconDrawable.TYPE_QUEUE, statQueuedValue, str("morphe_music_smart_downloads_v4_stat_queued"),
                 v -> SmartDownloadsSubScreens.showQueueManager(activity, controller, () -> refreshDashboard(true))));
         return row;
     }
 
-    private View statCard(int iconType, int accent, int glow, TextView valView, String labelStr,
-                          boolean isLast, View.OnClickListener onClick) {
-        LinearLayout card = new LinearLayout(activity);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(Dim.dp(6), Dim.dp(12), Dim.dp(6), Dim.dp(12));
-        card.setBackground(statGlass(glow));
-        card.setOnClickListener(onClick);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        if (!isLast) lp.setMarginEnd(Dim.dp(8));
-        card.setLayoutParams(lp);
-
-        ImageView icon = new ImageView(activity);
-        icon.setImageDrawable(new VectorIconDrawable(iconType, accent));
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Dim.dp(22), Dim.dp(22));
-        iLp.bottomMargin = Dim.dp(8);
-        card.addView(icon, iLp);
-
+    private View statItem(int iconType, TextView valView, String labelStr, View.OnClickListener onClick) {
+        LinearLayout col = new LinearLayout(activity);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        col.setOnClickListener(onClick);
         valView.setMaxLines(1);
-        card.addView(valView);
+        col.addView(valView);
 
-        TextView lbl = ellipsizedTv(labelStr, 11, TEXT_SECONDARY, false);
-        lbl.setPadding(0, Dim.dp(2), 0, 0);
-        card.addView(lbl);
-        return card;
+        LinearLayout lblRow = new LinearLayout(activity);
+        lblRow.setGravity(Gravity.CENTER_VERTICAL);
+        lblRow.setPadding(0, Dim.dp(4), 0, 0);
+        ImageView icon = new ImageView(activity);
+        icon.setImageDrawable(new VectorIconDrawable(iconType, TEXT_SECONDARY));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Dim.dp(13), Dim.dp(13));
+        iLp.setMarginEnd(Dim.dp(4));
+        lblRow.addView(icon, iLp);
+        lblRow.addView(ellipsizedTv(labelStr, 12, TEXT_SECONDARY, false));
+        col.addView(lblRow);
+        return col;
     }
 
     private View buildRecommendationsSection() {
         LinearLayout sec = new LinearLayout(activity);
         sec.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sLp.bottomMargin = Dim.dp(20);
+        sLp.bottomMargin = Dim.dp(22);
         sec.setLayoutParams(sLp);
 
-        LinearLayout header = new LinearLayout(activity);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setOnClickListener(v -> refreshRecommendations(true));
-
-        ImageView sparkle = new ImageView(activity);
-        sparkle.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_SPARKLE, 0xFF818CF8));
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(Dim.dp(20), Dim.dp(20));
-        spLp.setMarginEnd(Dim.dp(8));
-        header.addView(sparkle, spLp);
-
-        TextView title = tv(str("morphe_music_smart_downloads_v4_rec_title"), 17, TEXT_PRIMARY, true);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(title);
-
-        ImageView chev = new ImageView(activity);
-        chev.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_CHEVRON_RIGHT, TEXT_SECONDARY));
-        header.addView(chev, new LinearLayout.LayoutParams(Dim.dp(18), Dim.dp(18)));
-        sec.addView(header);
-
-        TextView sub = tv(str("morphe_music_smart_downloads_v4_rec_subtitle"), 12, TEXT_SECONDARY, false);
-        sub.setPadding(0, Dim.dp(2), 0, Dim.dp(12));
-        sec.addView(sub);
+        sec.addView(sectionHeader(str("morphe_music_smart_downloads_v4_rec_title"),
+                str("morphe_music_smart_downloads_v4_see_all"), v -> showAllRecommendationsDialog()));
 
         HorizontalScrollView scroll = new HorizontalScrollView(activity);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -344,63 +289,57 @@ public final class SmartDownloadsDashboard {
     private View buildRecentActivitySection() {
         LinearLayout sec = new LinearLayout(activity);
         sec.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout header = new LinearLayout(activity);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, 0, 0, Dim.dp(10));
-
-        TextView title = tv(str("morphe_music_smart_downloads_v4_recent_title"), 17, TEXT_PRIMARY, true);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(title);
-
-        TextView seeAll = tv(str("morphe_music_smart_downloads_v4_see_all"), 13, LINK_BLUE, true);
-        seeAll.setPadding(Dim.dp(8), Dim.dp(4), 0, Dim.dp(4));
-        seeAll.setOnClickListener(v -> showAllTracksDialog());
-        header.addView(seeAll);
-        sec.addView(header);
-
+        sec.addView(sectionHeader(str("morphe_music_smart_downloads_v4_recent_title"),
+                str("morphe_music_smart_downloads_v4_see_all"), v -> showAllTracksDialog()));
         recentActivityContainer = new LinearLayout(activity);
         recentActivityContainer.setOrientation(LinearLayout.VERTICAL);
         sec.addView(recentActivityContainer);
         return sec;
     }
 
+    private View sectionHeader(String titleStr, String actionStr, View.OnClickListener onAction) {
+        LinearLayout header = new LinearLayout(activity);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, Dim.dp(10));
+        TextView title = tv(titleStr, 17, TEXT_PRIMARY, true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(title);
+        TextView seeAll = tv(actionStr, 13, 0xFFE4E4E7, true);
+        seeAll.setPadding(Dim.dp(8), Dim.dp(4), 0, Dim.dp(4));
+        seeAll.setOnClickListener(onAction);
+        header.addView(seeAll);
+        return header;
+    }
+
     private View buildBottomBar() {
         LinearLayout bar = new LinearLayout(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(Dim.dp(16), Dim.dp(10), Dim.dp(16), Dim.dp(14));
-        bar.setBackgroundColor(0xD907070D);
+        bar.setPadding(Dim.dp(14), Dim.dp(10), Dim.dp(14), Dim.dp(14));
+        bar.setBackgroundColor(0xEE0F0F0F);
 
-        bar.addView(bottomPill(VectorIconDrawable.TYPE_BACKUP, str("morphe_music_smart_downloads_v4_btn_backup"),
-                v -> controller.exportBackup()));
-        bar.addView(spacer(12));
-        bar.addView(bottomPill(VectorIconDrawable.TYPE_RESTORE, str("morphe_music_smart_downloads_v4_btn_restore"),
+        bar.addView(bottomPill(str("morphe_music_smart_downloads_v4_btn_backup"), false, v -> controller.exportBackup()));
+        bar.addView(spacer(10));
+        bar.addView(bottomPill(str("morphe_music_smart_downloads_v4_btn_restore"), false,
                 v -> controller.importBackup(() -> refreshDashboard(false))));
-        bar.addView(spacer(12));
-
-        FrameLayout settingsBtn = new FrameLayout(activity);
-        settingsBtn.setLayoutParams(new LinearLayout.LayoutParams(Dim.dp(48), Dim.dp(48)));
-        settingsBtn.setBackground(purpleCircle());
-        settingsBtn.setOnClickListener(v -> showQuickSettingsDialog());
-        ImageView gear = new ImageView(activity);
-        gear.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_SETTINGS, TEXT_PRIMARY));
-        settingsBtn.addView(gear, new FrameLayout.LayoutParams(Dim.dp(22), Dim.dp(22), Gravity.CENTER));
-        bar.addView(settingsBtn);
+        bar.addView(spacer(10));
+        bar.addView(bottomPill(str("morphe_music_smart_downloads_v4_settings_btn"), true, v -> showQuickSettingsDialog()));
         return bar;
     }
 
-    private View bottomPill(int iconType, String label, View.OnClickListener onClick) {
+    private View bottomPill(String label, boolean whiteStyle, View.OnClickListener onClick) {
         LinearLayout pill = new LinearLayout(activity);
         pill.setGravity(Gravity.CENTER);
-        pill.setLayoutParams(new LinearLayout.LayoutParams(0, Dim.dp(48), 1f));
-        pill.setBackground(glass(24, 0x1E262338, 0x38FFFFFF));
+        pill.setLayoutParams(new LinearLayout.LayoutParams(0, Dim.dp(44), 1f));
+        pill.setBackground(pillBg(22, whiteStyle ? 0xFFF4F4F5 : SURFACE_PILL, 0));
         pill.setOnClickListener(onClick);
-        ImageView icon = new ImageView(activity);
-        icon.setImageDrawable(new VectorIconDrawable(iconType, TEXT_PRIMARY));
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Dim.dp(18), Dim.dp(18));
-        iLp.setMarginEnd(Dim.dp(8));
-        pill.addView(icon, iLp);
-        pill.addView(tv(label, 14, TEXT_PRIMARY, true));
+        if (whiteStyle) {
+            ImageView gear = new ImageView(activity);
+            gear.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_SETTINGS, 0xFF111114));
+            LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(Dim.dp(16), Dim.dp(16));
+            gLp.setMarginEnd(Dim.dp(6));
+            pill.addView(gear, gLp);
+        }
+        pill.addView(tv(label, 14, whiteStyle ? 0xFF111114 : TEXT_PRIMARY, true));
         return pill;
     }
 
@@ -425,17 +364,14 @@ public final class SmartDownloadsDashboard {
 
     private void bindState(DashboardState state) {
         this.latestState = state;
-        boolean on = state.smartDownloadsEnabled;
-        statusPillText.setText(str(on ? "morphe_music_smart_downloads_v4_status_active" : "morphe_music_smart_downloads_v4_status_paused"));
-        statusPillText.setTextColor(on ? ACCENT_GREEN : ACCENT_AMBER);
-        statusDot.setBackground(circle(on ? ACCENT_GREEN : ACCENT_AMBER));
-        statusPill.setBackground(glass(16, on ? 0x2610B981 : 0x26F59E0B, on ? 0x6634D399 : 0x66FBBF24));
+        updatingSwitch = true;
+        masterSwitch.setChecked(state.smartDownloadsEnabled);
+        updatingSwitch = false;
 
         statTotalValue.setText(String.valueOf(state.totalSongs));
         statCacheValue.setText(str("morphe_music_smart_downloads_v4_stat_mb_format", state.cacheUsedMb));
         statPinnedValue.setText(String.valueOf(state.pinnedCount));
         statQueuedValue.setText(String.valueOf(state.queuedCount));
-
         renderRecommendations(state.recommendations);
         renderRecentActivity(state.recentTracks);
     }
@@ -445,13 +381,13 @@ public final class SmartDownloadsDashboard {
         if (recs.isEmpty()) {
             LinearLayout empty = new LinearLayout(activity);
             empty.setOrientation(LinearLayout.VERTICAL);
-            empty.setPadding(Dim.dp(16), Dim.dp(14), Dim.dp(16), Dim.dp(14));
-            empty.setBackground(glass(16, 0x14FFFFFF, 0x24FFFFFF));
-            empty.setLayoutParams(new LinearLayout.LayoutParams(Dim.dp(280), ViewGroup.LayoutParams.WRAP_CONTENT));
+            empty.setPadding(Dim.dp(14), Dim.dp(12), Dim.dp(14), Dim.dp(12));
+            empty.setBackground(pillBg(12, SURFACE_PILL, 0x1AFFFFFF));
+            empty.setLayoutParams(new LinearLayout.LayoutParams(Dim.dp(270), ViewGroup.LayoutParams.WRAP_CONTENT));
             empty.addView(tv(str(loadingRecommendations ? "morphe_music_smart_downloads_v4_rec_loading"
                     : "morphe_music_smart_downloads_v4_rec_empty"), 12, TEXT_SECONDARY, false));
             if (!loadingRecommendations) {
-                TextView ref = tv(str("morphe_music_smart_downloads_v4_rec_refresh"), 12, LINK_BLUE, true);
+                TextView ref = tv(str("morphe_music_smart_downloads_v4_rec_refresh"), 12, TEXT_PRIMARY, true);
                 ref.setPadding(0, Dim.dp(8), 0, 0);
                 ref.setOnClickListener(v -> refreshRecommendations(true));
                 empty.addView(ref);
@@ -465,31 +401,28 @@ public final class SmartDownloadsDashboard {
     private View createRecCard(SmartRecommendation rec) {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(glass(16, 0x16FFFFFF, 0x26FFFFFF));
-        card.setPadding(Dim.dp(6), Dim.dp(6), Dim.dp(6), Dim.dp(8));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Dim.dp(136), ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMarginEnd(Dim.dp(10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Dim.dp(142), ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(Dim.dp(12));
         card.setLayoutParams(lp);
 
         FrameLayout art = new FrameLayout(activity);
-        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(116));
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(Dim.dp(142), Dim.dp(142));
         aLp.bottomMargin = Dim.dp(8);
         art.setLayoutParams(aLp);
-        art.setBackground(glass(12, 0xFF1A1A26, 0x1FFFFFFF));
+        art.setBackground(pillBg(12, 0xFF1D1D20, 0));
         clipRounded(art, Dim.dp(12));
 
         ImageView ph = new ImageView(activity);
-        ph.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_MUSIC, 0x66FFFFFF));
+        ph.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_MUSIC, 0x55FFFFFF));
         art.addView(ph, new FrameLayout.LayoutParams(Dim.dp(34), Dim.dp(34), Gravity.CENTER));
-
         ImageView cover = new ImageView(activity);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.addView(cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         controller.loadRecommendationThumbnail(rec, bmp -> { cover.setImageBitmap(bmp); ph.setVisibility(View.GONE); });
 
         TextView badge = tv(str("morphe_music_smart_downloads_v4_rec_match_format", rec.matchPercent), 11, TEXT_PRIMARY, true);
-        badge.setPadding(Dim.dp(8), Dim.dp(3), Dim.dp(8), Dim.dp(3));
-        badge.setBackground(glass(12, 0xB811111A, 0x33FFFFFF));
+        badge.setPadding(Dim.dp(7), Dim.dp(2), Dim.dp(7), Dim.dp(2));
+        badge.setBackground(pillBg(10, 0xB818181B, 0));
         FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
         bLp.setMargins(0, Dim.dp(6), Dim.dp(6), 0);
         art.addView(badge, bLp);
@@ -497,35 +430,26 @@ public final class SmartDownloadsDashboard {
 
         LinearLayout meta = new LinearLayout(activity);
         meta.setGravity(Gravity.CENTER_VERTICAL);
-        meta.setPadding(Dim.dp(4), 0, Dim.dp(2), Dim.dp(8));
+        meta.setPadding(0, 0, 0, Dim.dp(8));
         LinearLayout txt = new LinearLayout(activity);
         txt.setOrientation(LinearLayout.VERTICAL);
         txt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        txt.addView(ellipsizedTv(rec.title, 13, TEXT_PRIMARY, true));
-        txt.addView(ellipsizedTv(rec.artist.isEmpty() ? rec.reason : rec.artist, 11, TEXT_SECONDARY, false));
+        txt.addView(ellipsizedTv(rec.title, 14, TEXT_PRIMARY, true));
+        txt.addView(ellipsizedTv(rec.artist.isEmpty() ? rec.reason : rec.artist, 12, TEXT_SECONDARY, false));
         meta.addView(txt);
 
         ImageView menu = new ImageView(activity);
         menu.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_OVERFLOW, TEXT_SECONDARY));
-        menu.setPadding(Dim.dp(4), Dim.dp(4), Dim.dp(2), Dim.dp(4));
+        menu.setPadding(Dim.dp(2), Dim.dp(4), 0, Dim.dp(4));
         menu.setOnClickListener(v -> controller.showRecommendationMenu(activity, rec, () -> refreshDashboard(false)));
-        meta.addView(menu, new LinearLayout.LayoutParams(Dim.dp(22), Dim.dp(26)));
+        meta.addView(menu, new LinearLayout.LayoutParams(Dim.dp(20), Dim.dp(26)));
         card.addView(meta);
 
-        LinearLayout dlBtn = new LinearLayout(activity);
+        TextView dlBtn = tv(str("morphe_music_smart_downloads_v4_rec_download"), 12, TEXT_PRIMARY, true);
         dlBtn.setGravity(Gravity.CENTER);
-        dlBtn.setBackground(solidPill(0xFFF4F4F5, 16));
-        LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(32));
-        dlLp.setMargins(Dim.dp(2), 0, Dim.dp(2), 0);
-        dlBtn.setLayoutParams(dlLp);
+        dlBtn.setBackground(pillBg(16, SURFACE_PILL, 0));
+        dlBtn.setLayoutParams(new LinearLayout.LayoutParams(Dim.dp(92), Dim.dp(32)));
         dlBtn.setOnClickListener(v -> controller.acceptRecommendation(activity, rec, () -> refreshDashboard(false)));
-
-        ImageView dlIcon = new ImageView(activity);
-        dlIcon.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_DOWNLOAD, 0xFF111118));
-        LinearLayout.LayoutParams diLp = new LinearLayout.LayoutParams(Dim.dp(14), Dim.dp(14));
-        diLp.setMarginEnd(Dim.dp(5));
-        dlBtn.addView(dlIcon, diLp);
-        dlBtn.addView(tv(str("morphe_music_smart_downloads_v4_rec_download"), 12, 0xFF111118, true));
         card.addView(dlBtn);
         return card;
     }
@@ -533,9 +457,7 @@ public final class SmartDownloadsDashboard {
     private void renderRecentActivity(List<SmartDownloadTrack> tracks) {
         recentActivityContainer.removeAllViews();
         if (tracks.isEmpty()) {
-            TextView empty = tv(str("morphe_music_smart_downloads_no_tracks"), 13, TEXT_SECONDARY, false);
-            empty.setPadding(Dim.dp(4), Dim.dp(8), Dim.dp(4), Dim.dp(12));
-            recentActivityContainer.addView(empty);
+            recentActivityContainer.addView(tv(str("morphe_music_smart_downloads_no_tracks"), 13, TEXT_SECONDARY, false));
             return;
         }
         int count = Math.min(MAX_RECENT_PREVIEW, tracks.size());
@@ -545,15 +467,15 @@ public final class SmartDownloadsDashboard {
     private View createActivityRow(SmartDownloadTrack track) {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Dim.dp(2), Dim.dp(8), Dim.dp(2), Dim.dp(8));
+        row.setPadding(0, Dim.dp(8), 0, Dim.dp(8));
         row.setOnClickListener(v -> controller.showTrackActions(activity, track, () -> refreshDashboard(false)));
 
         FrameLayout box = new FrameLayout(activity);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(Dim.dp(48), Dim.dp(48));
         tLp.setMarginEnd(Dim.dp(12));
         box.setLayoutParams(tLp);
-        box.setBackground(glass(10, 0xFF1A1A24, 0x22FFFFFF));
-        clipRounded(box, Dim.dp(10));
+        box.setBackground(pillBg(8, 0xFF1D1D20, 0));
+        clipRounded(box, Dim.dp(8));
 
         ImageView ph = new ImageView(activity);
         ph.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_MUSIC, 0x55FFFFFF));
@@ -568,54 +490,37 @@ public final class SmartDownloadsDashboard {
         info.setOrientation(LinearLayout.VERTICAL);
         info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         info.addView(ellipsizedTv(track.title.isEmpty() ? track.videoId : track.title, 14, TEXT_PRIMARY, true));
-        info.addView(ellipsizedTv(track.artist.isEmpty() ? track.videoId : track.artist, 12, TEXT_SECONDARY, false));
-        row.addView(info);
 
-        LinearLayout statusCol = new LinearLayout(activity);
-        statusCol.setOrientation(LinearLayout.VERTICAL);
-        statusCol.setGravity(Gravity.END);
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.setMarginStart(Dim.dp(8));
-        stLp.setMarginEnd(Dim.dp(6));
-        statusCol.setLayoutParams(stLp);
-
+        String artistPart = track.artist.isEmpty() ? track.videoId : track.artist;
         if (track.isDownloading) {
-            statusCol.addView(statusTopRow(VectorIconDrawable.TYPE_DOWNLOAD_CIRCLE, ACCENT_BLUE, str("morphe_music_smart_downloads_v4_state_downloading")));
+            info.addView(ellipsizedTv(artistPart + "  •  " + str("morphe_music_smart_downloads_v4_state_downloading"),
+                    12, ACCENT_BLUE, false));
             ProgressBar bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(true);
-            bar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT_PURPLE));
-            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(Dim.dp(74), Dim.dp(6));
+            bar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT_ORANGE));
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(4));
             bLp.topMargin = Dim.dp(4);
-            statusCol.addView(bar, bLp);
+            info.addView(bar, bLp);
         } else if (track.isCached) {
-            statusCol.addView(statusTopRow(VectorIconDrawable.TYPE_CHECK_CIRCLE, 0xFF22C55E, str("morphe_music_smart_downloads_v4_state_cached")));
-            statusCol.addView(tv(formatRelativeTime(track.cachedAtMs > 0 ? track.cachedAtMs : track.lastPlayedMs), 11, TEXT_SECONDARY, false));
+            String ago = formatRelativeTime(track.cachedAtMs > 0 ? track.cachedAtMs : track.lastPlayedMs);
+            info.addView(ellipsizedTv(artistPart + "   ✓ " + str("morphe_music_smart_downloads_v4_state_cached")
+                    + (ago.isEmpty() ? "" : " · " + ago), 12, TEXT_SECONDARY, false));
         } else if (!track.failureReason.isEmpty()) {
-            statusCol.addView(tv(str("morphe_music_smart_downloads_v4_state_failed"), 11, ACCENT_RED, false));
+            info.addView(ellipsizedTv(artistPart + "  •  " + str("morphe_music_smart_downloads_v4_state_failed"),
+                    12, ACCENT_RED, false));
         } else {
-            statusCol.addView(tv(str("morphe_music_smart_downloads_state_plays", track.playCount, SmartDownloadsManager.getPlayThreshold()),
-                    11, TEXT_SECONDARY, false));
+            info.addView(ellipsizedTv(artistPart + "   "
+                    + str("morphe_music_smart_downloads_state_plays", track.playCount, SmartDownloadsManager.getPlayThreshold()),
+                    12, TEXT_SECONDARY, false));
         }
-        row.addView(statusCol);
+        row.addView(info);
 
         ImageView menu = new ImageView(activity);
         menu.setImageDrawable(new VectorIconDrawable(VectorIconDrawable.TYPE_OVERFLOW, TEXT_SECONDARY));
-        menu.setPadding(Dim.dp(4), Dim.dp(6), Dim.dp(2), Dim.dp(6));
+        menu.setPadding(Dim.dp(6), Dim.dp(6), Dim.dp(2), Dim.dp(6));
         menu.setOnClickListener(v -> controller.showTrackActions(activity, track, () -> refreshDashboard(false)));
-        row.addView(menu, new LinearLayout.LayoutParams(Dim.dp(22), Dim.dp(28)));
+        row.addView(menu, new LinearLayout.LayoutParams(Dim.dp(24), Dim.dp(28)));
         return row;
-    }
-
-    private View statusTopRow(int iconType, int color, String label) {
-        LinearLayout top = new LinearLayout(activity);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView icon = new ImageView(activity);
-        icon.setImageDrawable(new VectorIconDrawable(iconType, color));
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Dim.dp(15), Dim.dp(15));
-        iLp.setMarginEnd(Dim.dp(5));
-        top.addView(icon, iLp);
-        top.addView(tv(label, 11, iconType == VectorIconDrawable.TYPE_CHECK_CIRCLE ? 0xFF4ADE80 : color, false));
-        return top;
     }
 
     private void showOverflowMenu() {
@@ -635,6 +540,38 @@ public final class SmartDownloadsDashboard {
         }).show();
     }
 
+    private void showAllRecommendationsDialog() {
+        List<SmartRecommendation> recs = latestState != null ? latestState.recommendations : List.of();
+        if (recs.isEmpty()) { refreshRecommendations(true); return; }
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(340)));
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        for (SmartRecommendation r : recs) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Dim.dp(6), 0, Dim.dp(6));
+            LinearLayout txt = new LinearLayout(activity);
+            txt.setOrientation(LinearLayout.VERTICAL);
+            txt.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            txt.addView(ellipsizedTv(r.title + " (" + r.matchPercent + "%)", 14, TEXT_PRIMARY, true));
+            txt.addView(ellipsizedTv(r.artist.isEmpty() ? r.reason : r.artist, 12, TEXT_SECONDARY, false));
+            row.addView(txt);
+            TextView dl = tv(str("morphe_music_smart_downloads_v4_rec_download"), 12, ACCENT_GREEN, true);
+            dl.setPadding(Dim.dp(10), Dim.dp(6), Dim.dp(4), Dim.dp(6));
+            dl.setOnClickListener(v -> controller.acceptRecommendation(activity, r, () -> refreshDashboard(false)));
+            row.addView(dl);
+            list.addView(row);
+        }
+        scroll.addView(list);
+        new CustomDialog.Builder(activity)
+                .setTitle(str("morphe_music_smart_downloads_v4_rec_title"))
+                .addContent(scroll)
+                .setNeutralButton(str("morphe_music_smart_downloads_v4_rec_refresh"), () -> refreshRecommendations(true))
+                .setOkButton(str("morphe_music_smart_downloads_btn_close"))
+                .show();
+    }
+
     private void showAllTracksDialog() {
         DashboardState state = latestState;
         if (state == null) return;
@@ -642,12 +579,10 @@ public final class SmartDownloadsDashboard {
         scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(360)));
         LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
-
         if (state.allTracks.isEmpty()) list.addView(tv(str("morphe_music_smart_downloads_no_tracks"), 13, TEXT_SECONDARY, false));
         else for (SmartDownloadTrack t : state.allTracks) list.addView(createActivityRow(t));
-
         if (!state.activityEvents.isEmpty()) {
-            TextView actHeader = tv(str("morphe_music_smart_downloads_tab_activity"), 14, LINK_BLUE, true);
+            TextView actHeader = tv(str("morphe_music_smart_downloads_tab_activity"), 14, ACCENT_ORANGE, true);
             actHeader.setPadding(0, Dim.dp(14), 0, Dim.dp(6));
             list.addView(actHeader);
             SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
@@ -698,9 +633,9 @@ public final class SmartDownloadsDashboard {
         return cb;
     }
 
-    private ImageView iconBtn(int type, int color, View.OnClickListener onClick) {
+    private ImageView iconBtn(int type, View.OnClickListener onClick) {
         ImageView btn = new ImageView(activity);
-        btn.setImageDrawable(new VectorIconDrawable(type, color));
+        btn.setImageDrawable(new VectorIconDrawable(type, TEXT_PRIMARY));
         int pad = Dim.dp(10);
         btn.setPadding(pad, pad, pad, pad);
         btn.setLayoutParams(new LinearLayout.LayoutParams(Dim.dp(42), Dim.dp(42)));
@@ -742,73 +677,26 @@ public final class SmartDownloadsDashboard {
         });
     }
 
-    private static GradientDrawable glass(int rDp, int fill, int border) {
+    private static GradientDrawable pillBg(int rDp, int fill, int border) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
         d.setCornerRadius(Dim.dp(rDp));
-        d.setStroke(Dim.dp(1), border);
+        if (border != 0) d.setStroke(Dim.dp(1), border);
         return d;
     }
 
-    private static GradientDrawable statGlass(int glowTint) {
-        int top = Color.argb(0x42, Math.min(255, Color.red(glowTint) / 2 + 24),
-                Math.min(255, Color.green(glowTint) / 2 + 24), Math.min(255, Color.blue(glowTint) / 2 + 34));
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, 0x10FFFFFF});
-        d.setCornerRadius(Dim.dp(16));
-        d.setStroke(Dim.dp(1), 0x2CFFFFFF);
-        return d;
-    }
-
-    private static GradientDrawable purpleCircle() {
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF6D28D9, 0xFF3B1D6E});
-        d.setShape(GradientDrawable.OVAL);
-        d.setStroke(Dim.dp(1), 0x77C084FC);
-        return d;
-    }
-
-    private static GradientDrawable solidPill(int color, int rDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(Dim.dp(rDp));
-        return d;
-    }
-
-    private static GradientDrawable circle(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.OVAL);
-        d.setColor(color);
-        return d;
-    }
-
-    private static final class AuraBackdropDrawable extends Drawable {
+    private static final class WarmBackdropDrawable extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path wave = new Path();
 
         @Override public void draw(@NonNull Canvas c) {
             float w = getBounds().width(), h = getBounds().height();
             if (w <= 0 || h <= 0) return;
             paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
             paint.setColor(BG_BASE);
             c.drawRect(0, 0, w, h, paint);
-
-            paint.setShader(new RadialGradient(w * 0.25f, h * 0.14f, w * 0.65f,
-                    new int[]{0x442563EB, 0x1A4F46E5, 0x0007070D}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            paint.setShader(new RadialGradient(w * 0.5f, h * 0.08f, w * 0.85f,
+                    new int[]{0x40683412, 0x1A3B1E0B, 0x000F0F0F}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
             c.drawRect(0, 0, w, h * 0.45f, paint);
-
-            paint.setShader(new RadialGradient(w * 0.78f, h * 0.22f, w * 0.65f,
-                    new int[]{0x40A855F7, 0x26DB2777, 0x0007070D}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h * 0.50f, paint);
-
-            wave.reset();
-            wave.moveTo(0, h * 0.21f);
-            wave.cubicTo(w * 0.30f, h * 0.14f, w * 0.60f, h * 0.29f, w, h * 0.18f);
-            wave.lineTo(w, h * 0.26f);
-            wave.cubicTo(w * 0.58f, h * 0.34f, w * 0.28f, h * 0.20f, 0, h * 0.26f);
-            wave.close();
-            paint.setShader(new LinearGradient(0, h * 0.14f, w, h * 0.28f,
-                    new int[]{0x2038BDF8, 0x28A855F7, 0x28EC4899}, null, Shader.TileMode.CLAMP));
-            c.drawPath(wave, paint);
             paint.setShader(null);
         }
 
@@ -817,44 +705,9 @@ public final class SmartDownloadsDashboard {
         @Override public int getOpacity() { return PixelFormat.OPAQUE; }
     }
 
-    private static final class HeroOrbDrawable extends Drawable {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path path = new Path();
-
-        @Override public void draw(@NonNull Canvas c) {
-            float w = getBounds().width(), h = getBounds().height(), cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new RadialGradient(cx * 0.85f, cy * 0.75f, r,
-                    new int[]{0x6638BDF8, 0x446366F1, 0x22A855F7}, new float[]{0f, 0.62f, 1f}, Shader.TileMode.CLAMP));
-            c.drawCircle(cx, cy, r - Dim.dp(2), paint);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Dim.dp(2));
-            paint.setColor(0x7093C5FD);
-            c.drawCircle(cx, cy, r - Dim.dp(2), paint);
-
-            paint.setColor(TEXT_PRIMARY);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(r * 0.085f);
-            float s = r * 0.42f;
-            path.reset();
-            path.moveTo(cx, cy - s * 0.75f); path.lineTo(cx, cy + s * 0.35f);
-            path.moveTo(cx - s * 0.42f, cy - s * 0.05f); path.lineTo(cx, cy + s * 0.38f); path.lineTo(cx + s * 0.42f, cy - s * 0.05f);
-            path.moveTo(cx - s * 0.65f, cy + s * 0.45f); path.lineTo(cx - s * 0.65f, cy + s * 0.70f);
-            path.lineTo(cx + s * 0.65f, cy + s * 0.70f); path.lineTo(cx + s * 0.65f, cy + s * 0.45f);
-            c.drawPath(path, paint);
-        }
-
-        @Override public void setAlpha(int a) {}
-        @Override public void setColorFilter(@Nullable ColorFilter cf) {}
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-    }
-
     private static final class VectorIconDrawable extends Drawable {
-        static final int TYPE_BACK = 0, TYPE_SEARCH = 1, TYPE_OVERFLOW = 2, TYPE_MUSIC = 3, TYPE_DATABASE = 4,
-                TYPE_PIN = 5, TYPE_QUEUE = 6, TYPE_SPARKLE = 7, TYPE_CHEVRON_RIGHT = 8, TYPE_DOWNLOAD = 9,
-                TYPE_CHECK_CIRCLE = 10, TYPE_DOWNLOAD_CIRCLE = 11, TYPE_BACKUP = 12, TYPE_RESTORE = 13, TYPE_SETTINGS = 14;
+        static final int TYPE_BACK = 0, TYPE_SEARCH = 1, TYPE_OVERFLOW = 2, TYPE_MUSIC = 3,
+                TYPE_DATABASE = 4, TYPE_PIN = 5, TYPE_QUEUE = 6, TYPE_SETTINGS = 7;
 
         private final int type, color;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -881,13 +734,6 @@ public final class SmartDownloadsDashboard {
                 case TYPE_DATABASE -> { paint.setStyle(Paint.Style.STROKE); rect.set(5 * sx, 5 * sy, 19 * sx, 9 * sy); c.drawOval(rect, paint); path.moveTo(5 * sx, 7 * sy); path.lineTo(5 * sx, 17 * sy); path.arcTo(5 * sx, 15 * sy, 19 * sx, 19 * sy, 180, -180, false); path.lineTo(19 * sx, 7 * sy); c.drawPath(path, paint); c.drawArc(5 * sx, 10 * sy, 19 * sx, 14 * sy, 0, 180, false, paint); }
                 case TYPE_PIN -> { paint.setStyle(Paint.Style.STROKE); path.moveTo(15 * sx, 4 * sy); path.lineTo(20 * sx, 9 * sy); path.moveTo(16 * sx, 6 * sy); path.lineTo(10 * sx, 12 * sy); path.lineTo(7 * sx, 12 * sy); path.lineTo(12 * sx, 17 * sy); path.lineTo(12 * sx, 14 * sy); path.lineTo(18 * sx, 8 * sy); path.moveTo(9.5f * sx, 14.5f * sy); path.lineTo(5 * sx, 19 * sy); c.drawPath(path, paint); }
                 case TYPE_QUEUE -> { paint.setStyle(Paint.Style.STROKE); c.drawLine(9 * sx, 7 * sy, 19 * sx, 7 * sy, paint); c.drawLine(9 * sx, 12 * sy, 19 * sx, 12 * sy, paint); c.drawLine(9 * sx, 17 * sy, 19 * sx, 17 * sy, paint); paint.setStyle(Paint.Style.FILL); c.drawCircle(5.5f * sx, 7 * sy, 1.3f * sx, paint); c.drawCircle(5.5f * sx, 12 * sy, 1.3f * sx, paint); c.drawCircle(5.5f * sx, 17 * sy, 1.3f * sx, paint); }
-                case TYPE_SPARKLE -> { paint.setStyle(Paint.Style.FILL); path.moveTo(12 * sx, 3 * sy); path.quadTo(12.5f * sx, 11.5f * sy, 21 * sx, 12 * sy); path.quadTo(12.5f * sx, 12.5f * sy, 12 * sx, 21 * sy); path.quadTo(11.5f * sx, 12.5f * sy, 3 * sx, 12 * sy); path.quadTo(11.5f * sx, 11.5f * sy, 12 * sx, 3 * sy); path.close(); c.drawPath(path, paint); }
-                case TYPE_CHEVRON_RIGHT -> { paint.setStyle(Paint.Style.STROKE); path.moveTo(9 * sx, 6 * sy); path.lineTo(15 * sx, 12 * sy); path.lineTo(9 * sx, 18 * sy); c.drawPath(path, paint); }
-                case TYPE_DOWNLOAD -> { paint.setStyle(Paint.Style.STROKE); path.moveTo(12 * sx, 4 * sy); path.lineTo(12 * sx, 15 * sy); path.moveTo(8 * sx, 11 * sy); path.lineTo(12 * sx, 15 * sy); path.lineTo(16 * sx, 11 * sy); path.moveTo(5 * sx, 18 * sy); path.lineTo(19 * sx, 18 * sy); c.drawPath(path, paint); }
-                case TYPE_CHECK_CIRCLE -> { paint.setStyle(Paint.Style.FILL); c.drawCircle(12 * sx, 12 * sy, 10 * sx, paint); paint.setStyle(Paint.Style.STROKE); paint.setColor(0xFF07070D); path.moveTo(7.5f * sx, 12.3f * sy); path.lineTo(10.5f * sx, 15.2f * sy); path.lineTo(16.5f * sx, 9 * sy); c.drawPath(path, paint); }
-                case TYPE_DOWNLOAD_CIRCLE -> { paint.setStyle(Paint.Style.STROKE); c.drawCircle(12 * sx, 12 * sy, 9.5f * sx, paint); path.moveTo(12 * sx, 7.5f * sy); path.lineTo(12 * sx, 15 * sy); path.moveTo(9 * sx, 12.5f * sy); path.lineTo(12 * sx, 15.5f * sy); path.lineTo(15 * sx, 12.5f * sy); c.drawPath(path, paint); }
-                case TYPE_BACKUP -> { paint.setStyle(Paint.Style.STROKE); rect.set(5 * sx, 5 * sy, 19 * sx, 19 * sy); c.drawArc(rect, -30, 290, false, paint); path.moveTo(16 * sx, 5 * sy); path.lineTo(19 * sx, 8 * sy); path.lineTo(15 * sx, 9 * sy); c.drawPath(path, paint); }
-                case TYPE_RESTORE -> { paint.setStyle(Paint.Style.STROKE); rect.set(5 * sx, 5 * sy, 19 * sx, 19 * sy); c.drawArc(rect, -150, 290, false, paint); path.moveTo(12 * sx, 8.5f * sy); path.lineTo(12 * sx, 12.5f * sy); path.lineTo(15 * sx, 14 * sy); c.drawPath(path, paint); }
                 case TYPE_SETTINGS -> { paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.9f * sx); c.drawCircle(12 * sx, 12 * sy, 3.2f * sx, paint); c.drawCircle(12 * sx, 12 * sy, 6.4f * sx, paint); paint.setStrokeWidth(2.6f * sx); for (int a = 0; a < 360; a += 60) { double rad = Math.toRadians(a); c.drawLine((float) (12 + Math.cos(rad) * 6.8) * sx, (float) (12 + Math.sin(rad) * 6.8) * sy, (float) (12 + Math.cos(rad) * 9.0) * sx, (float) (12 + Math.sin(rad) * 9.0) * sy, paint); } }
             }
         }
