@@ -60,27 +60,24 @@ import app.morphe.extension.shared.settings.preference.MultiChoiceDialog;
 import app.morphe.extension.shared.ui.Dim;
 
 /**
- * Compact full-screen V4 views for the four summary cards:
- * Total songs, Cache used, Pinned, and Queued.
+ * Dedicated full-screen views for Downloaded, Cache used, Pinned, and Queued cards.
  */
 final class SmartDownloadsSubScreens {
 
-    private static final int BG_BASE = 0xFF07070D;
+    private static final int BG_BASE = 0xFF0F0F0F;
+    private static final int SURFACE = 0xFF1A1A1D;
+    private static final int PILL_BG = 0xFF27272A;
     private static final int TEXT_PRIMARY = 0xFFFFFFFF;
-    private static final int TEXT_SECONDARY = 0xFFA1A1AA;
+    private static final int TEXT_SECONDARY = 0xFFAAAAAA;
     private static final int TEXT_MUTED = 0xFF71717A;
 
-    private static final int ACCENT_PURPLE = 0xFFA855F7;
+    private static final int ACCENT_ORANGE = 0xFFFF6D00;
     private static final int ACCENT_GREEN = 0xFF34D399;
     private static final int ACCENT_BLUE = 0xFF38BDF8;
-    private static final int ACCENT_PINK = 0xFFF472B6;
     private static final int ACCENT_AMBER = 0xFFFBBF24;
     private static final int ACCENT_RED = 0xFFF87171;
 
-    private SmartDownloadsSubScreens() {
-    }
-
-    // region 1. Total Songs - Downloaded Music Library
+    private SmartDownloadsSubScreens() {}
 
     static void showTotalSongsLibrary(Activity activity, SmartDownloadsDashboardController controller,
                                       Runnable onDashboardChanged, @Nullable Runnable dismissDashboard) {
@@ -96,7 +93,7 @@ final class SmartDownloadsSubScreens {
         search.setHintTextColor(TEXT_MUTED);
         search.setTextColor(TEXT_PRIMARY);
         search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        search.setBackground(glass(14, 0x1AFFFFFF, 0x2EFFFFFF));
+        search.setBackground(box(14, SURFACE, 0x1FFFFFFF));
         search.setPadding(Dim.dp(12), Dim.dp(8), Dim.dp(12), Dim.dp(8));
         search.setSingleLine(true);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -129,8 +126,8 @@ final class SmartDownloadsSubScreens {
         reload[0] = () -> {
             for (int i = 0; i < chips.length; i++) {
                 boolean active = i == sortMode[0];
-                chips[i].setTextColor(active ? 0xFF07070D : TEXT_SECONDARY);
-                chips[i].setBackground(glass(16, active ? 0xFFF4F4F5 : 0x18FFFFFF, active ? 0xFFFFFFFF : 0x2EFFFFFF));
+                chips[i].setTextColor(active ? 0xFF0F0F0F : TEXT_SECONDARY);
+                chips[i].setBackground(box(16, active ? 0xFFF4F4F5 : PILL_BG, 0));
             }
             controller.loadCachedLibrary(query[0], sortMode[0], tracks -> {
                 subtitle.setText(str("morphe_music_smart_downloads_v4_lib_subtitle", tracks.size(), SmartDownloadsManager.getMaxSongs()));
@@ -149,9 +146,9 @@ final class SmartDownloadsSubScreens {
                     });
                     View row = buildTrackRow(activity, controller, t.videoId, t.title, t.artist, meta,
                             t.isPinned ? ACCENT_BLUE : ACCENT_GREEN,
-                            pill(activity, "▶", 0x2634D399, ACCENT_GREEN, v -> play.run()),
+                            pill(activity, "▶", PILL_BG, ACCENT_GREEN, v -> play.run()),
                             pill(activity, str(t.isPinned ? "morphe_music_smart_downloads_action_unpin" : "morphe_music_smart_downloads_action_pin"),
-                                    t.isPinned ? 0x3338BDF8 : 0x1AFFFFFF, t.isPinned ? ACCENT_BLUE : TEXT_PRIMARY,
+                                    t.isPinned ? 0x3338BDF8 : PILL_BG, t.isPinned ? ACCENT_BLUE : TEXT_PRIMARY,
                                     v -> controller.togglePin(t, refreshBoth)),
                             pill(activity, "✕", 0x22F87171, ACCENT_RED, v -> controller.removeTrack(t.videoId, refreshBoth)));
                     row.setOnClickListener(v -> CustomDialogListPreference.createActionListDialog(activity, t.displayName(),
@@ -183,17 +180,13 @@ final class SmartDownloadsSubScreens {
         dialog.show();
     }
 
-    // endregion
-
-    // region 2. Cache Used - Smart Downloads Storage
-
     static void showStorageOverview(Activity activity, SmartDownloadsDashboardController controller, Runnable onDashboardChanged) {
         Dialog dialog = createFullscreenDialog(activity);
         LinearLayout body = createScreenShell(activity, dialog, str("morphe_music_smart_downloads_v4_storage_title"), null, null);
 
         LinearLayout summaryCard = new LinearLayout(activity);
         summaryCard.setOrientation(LinearLayout.VERTICAL);
-        summaryCard.setBackground(glass(16, 0x18FFFFFF, 0x2EFFFFFF));
+        summaryCard.setBackground(box(14, SURFACE, 0x1AFFFFFF));
         summaryCard.setPadding(Dim.dp(14), Dim.dp(14), Dim.dp(14), Dim.dp(14));
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         scLp.bottomMargin = Dim.dp(16);
@@ -210,17 +203,17 @@ final class SmartDownloadsSubScreens {
         Runnable[] reload = new Runnable[1];
         reload[0] = () -> controller.loadStorageOverview(data -> {
             summaryCard.removeAllViews();
-            summaryCard.addView(tv(activity, formatBytes(data.smartCacheBytes), 26, ACCENT_PURPLE, true));
+            summaryCard.addView(tv(activity, formatBytes(data.smartCacheBytes), 26, ACCENT_ORANGE, true));
             TextView budget = tv(activity, str("morphe_music_smart_downloads_v4_storage_budget_format",
                     formatBytes(data.smartCacheBytes), formatBytes(data.maxBudgetBytes)), 12, TEXT_SECONDARY, false);
             budget.setPadding(0, 0, 0, Dim.dp(12));
             summaryCard.addView(budget);
 
-            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(16));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Dim.dp(14));
             barLp.bottomMargin = Dim.dp(14);
             summaryCard.addView(new StorageBarView(activity, data.totalDeviceBytes, data.usedDeviceBytes, data.smartCacheBytes), barLp);
 
-            summaryCard.addView(legendRow(activity, ACCENT_PURPLE, str("morphe_music_smart_downloads_v4_storage_smart_cache"), formatBytes(data.smartCacheBytes), true));
+            summaryCard.addView(legendRow(activity, ACCENT_ORANGE, str("morphe_music_smart_downloads_v4_storage_smart_cache"), formatBytes(data.smartCacheBytes), true));
             summaryCard.addView(legendRow(activity, 0xFF64748B, str("morphe_music_smart_downloads_v4_storage_used_device"), formatBytes(data.usedDeviceBytes), false));
             summaryCard.addView(legendRow(activity, ACCENT_GREEN, str("morphe_music_smart_downloads_v4_storage_free_device"), formatBytes(data.freeDeviceBytes), false));
             summaryCard.addView(legendRow(activity, TEXT_SECONDARY, str("morphe_music_smart_downloads_v4_storage_total_device"), formatBytes(data.totalDeviceBytes), false));
@@ -257,13 +250,9 @@ final class SmartDownloadsSubScreens {
         TextView lbl = tv(activity, label, 13, highlight ? TEXT_PRIMARY : TEXT_SECONDARY, highlight);
         lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(lbl);
-        row.addView(tv(activity, value, 13, highlight ? ACCENT_PURPLE : TEXT_PRIMARY, true));
+        row.addView(tv(activity, value, 13, highlight ? ACCENT_ORANGE : TEXT_PRIMARY, true));
         return row;
     }
-
-    // endregion
-
-    // region 3. Pinned - Protected Songs
 
     static void showPinnedSongs(Activity activity, SmartDownloadsDashboardController controller, Runnable onDashboardChanged) {
         Dialog dialog = createFullscreenDialog(activity);
@@ -272,7 +261,7 @@ final class SmartDownloadsSubScreens {
                 () -> { if (onAdd[0] != null) onAdd[0].run(); }, str("morphe_music_smart_downloads_v4_pinned_add"));
 
         TextView banner = tv(activity, str("morphe_music_smart_downloads_v4_pinned_subtitle"), 12, ACCENT_BLUE, false);
-        banner.setBackground(glass(12, 0x1A38BDF8, 0x4438BDF8));
+        banner.setBackground(box(12, 0x1A38BDF8, 0x3338BDF8));
         banner.setPadding(Dim.dp(12), Dim.dp(8), Dim.dp(12), Dim.dp(8));
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bLp.bottomMargin = Dim.dp(12);
@@ -291,7 +280,7 @@ final class SmartDownloadsSubScreens {
             }
             for (SmartDownloadTrack t : pinned) {
                 list.addView(buildTrackRow(activity, controller, t.videoId, t.title, t.artist, null, TEXT_SECONDARY,
-                        pill(activity, str("morphe_music_smart_downloads_action_unpin"), 0x3338BDF8, ACCENT_BLUE,
+                        pill(activity, str("morphe_music_smart_downloads_action_unpin"), PILL_BG, ACCENT_BLUE,
                                 v -> controller.togglePin(t, () -> { onDashboardChanged.run(); reload[0].run(); }))));
             }
         });
@@ -317,10 +306,6 @@ final class SmartDownloadsSubScreens {
         dialog.show();
     }
 
-    // endregion
-
-    // region 4. Queued - Pending Downloads Manager
-
     static void showQueueManager(Activity activity, SmartDownloadsDashboardController controller, Runnable onDashboardChanged) {
         Dialog dialog = createFullscreenDialog(activity);
         LinearLayout body = createScreenShell(activity, dialog, str("morphe_music_smart_downloads_v4_queue_title"), null, null);
@@ -333,7 +318,6 @@ final class SmartDownloadsSubScreens {
             content.removeAllViews();
             Runnable refreshBoth = () -> { onDashboardChanged.run(); reload[0].run(); };
 
-            // A. Downloading
             content.addView(sectionHeader(activity, str("morphe_music_smart_downloads_v4_queue_sec_downloading"), ACCENT_BLUE, null));
             if (data.downloading.isEmpty()) {
                 content.addView(tv(activity, str("morphe_music_smart_downloads_v4_queue_none_downloading"), 13, TEXT_SECONDARY, false));
@@ -348,7 +332,7 @@ final class SmartDownloadsSubScreens {
                     progRow.setPadding(0, Dim.dp(4), 0, 0);
                     ProgressBar bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
                     bar.setIndeterminate(true);
-                    bar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT_BLUE));
+                    bar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT_ORANGE));
                     LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, Dim.dp(6), 1f);
                     bLp.setMarginEnd(Dim.dp(8));
                     progRow.addView(bar, bLp);
@@ -358,8 +342,7 @@ final class SmartDownloadsSubScreens {
                 }
             }
 
-            // B. Waiting
-            content.addView(sectionHeader(activity, str("morphe_music_smart_downloads_v4_queue_sec_waiting"), ACCENT_PINK, null));
+            content.addView(sectionHeader(activity, str("morphe_music_smart_downloads_v4_queue_sec_waiting"), ACCENT_ORANGE, null));
             if (data.waiting.isEmpty()) {
                 content.addView(tv(activity, str("morphe_music_smart_downloads_v4_queue_none_waiting"), 13, TEXT_SECONDARY, false));
             } else {
@@ -369,16 +352,15 @@ final class SmartDownloadsSubScreens {
                     String title = tr != null && !tr.title.isEmpty() ? tr.title : vid;
                     String artist = tr != null ? tr.artist : "";
                     String meta = str("morphe_music_smart_downloads_v4_queue_pos_format", item.position) + " • " + data.waitingConditionLabel;
-                    content.addView(buildTrackRow(activity, controller, vid, title, artist, meta, ACCENT_PINK,
+                    content.addView(buildTrackRow(activity, controller, vid, title, artist, meta, ACCENT_ORANGE,
                             pill(activity, str("morphe_music_smart_downloads_v4_queue_remove"), 0x22F87171, ACCENT_RED,
                                     v -> controller.removeFromQueue(vid, refreshBoth))));
                 }
             }
 
-            // C. Listening Activity
             TextView clearBtn = pill(activity, str("morphe_music_smart_downloads_v4_queue_clear_unplayed"),
-                    0x1AFFFFFF, TEXT_SECONDARY, v -> controller.clearUnplayedOpened(refreshBoth));
-            content.addView(sectionHeader(activity, str("morphe_music_smart_downloads_v4_queue_sec_listening"), ACCENT_PURPLE, clearBtn));
+                    PILL_BG, TEXT_SECONDARY, v -> controller.clearUnplayedOpened(refreshBoth));
+            content.addView(sectionHeader(activity, str("morphe_music_smart_downloads_v4_queue_sec_listening"), TEXT_PRIMARY, clearBtn));
             if (data.listeningActivity.isEmpty()) {
                 content.addView(tv(activity, str("morphe_music_smart_downloads_v4_queue_none_listening"), 13, TEXT_SECONDARY, false));
             } else {
@@ -405,7 +387,7 @@ final class SmartDownloadsSubScreens {
                     String line = str("morphe_music_smart_downloads_state_plays", t.playCount, threshold)
                             + (ago.isEmpty() ? "" : " • " + ago) + " • " + status;
                     TextView dlBtn = t.isExcluded ? null : pill(activity, str("morphe_music_smart_downloads_v4_rec_download"),
-                            0x26A855F7, ACCENT_PURPLE, v -> controller.requestDownload(t.videoId, refreshBoth));
+                            PILL_BG, TEXT_PRIMARY, v -> controller.requestDownload(t.videoId, refreshBoth));
                     content.addView(buildTrackRow(activity, controller, t.videoId, t.title, t.artist, line, color, dlBtn));
                 }
             }
@@ -415,38 +397,32 @@ final class SmartDownloadsSubScreens {
         dialog.show();
     }
 
-    // endregion
-
-    // region Shared UI Builders
-
     private static LinearLayout buildTrackRow(Activity activity, SmartDownloadsDashboardController controller,
                                               String videoId, String titleStr, String artistStr,
                                               @Nullable String metaStr, int metaColor, View... actions) {
         LinearLayout card = new LinearLayout(activity);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(glass(14, 0x14FFFFFF, 0x24FFFFFF));
+        card.setBackground(box(12, SURFACE, 0));
         card.setPadding(Dim.dp(10), Dim.dp(10), Dim.dp(10), Dim.dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Dim.dp(8);
         card.setLayoutParams(lp);
 
-        // Thumbnail
-        FrameLayout box = new FrameLayout(activity);
+        FrameLayout thumbBox = new FrameLayout(activity);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(Dim.dp(46), Dim.dp(46));
         tLp.setMarginEnd(Dim.dp(12));
-        box.setLayoutParams(tLp);
-        box.setBackground(glass(10, 0xFF1A1A26, 0x24FFFFFF));
-        box.setClipToOutline(true);
-        box.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Dim.dp(10)); }
+        thumbBox.setLayoutParams(tLp);
+        thumbBox.setBackground(box(8, 0xFF27272A, 0));
+        thumbBox.setClipToOutline(true);
+        thumbBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Dim.dp(8)); }
         });
         ImageView img = new ImageView(activity);
         img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        box.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        thumbBox.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         controller.loadTrackThumbnail(videoId, img::setImageBitmap);
-        card.addView(box);
+        card.addView(thumbBox);
 
-        // Info column
         LinearLayout info = new LinearLayout(activity);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -455,7 +431,6 @@ final class SmartDownloadsSubScreens {
         if (metaStr != null) info.addView(tv(activity, metaStr, 11, metaColor, false));
         card.addView(info);
 
-        // Action pills
         for (View action : actions) {
             if (action == null) continue;
             ((LinearLayout.LayoutParams) action.getLayoutParams()).setMarginStart(Dim.dp(6));
@@ -500,7 +475,7 @@ final class SmartDownloadsSubScreens {
         topBar.addView(title, tLp);
 
         if (extraAction != null && extraText != null) {
-            topBar.addView(pill(activity, extraText, 0x3338BDF8, ACCENT_BLUE, v -> extraAction.run()));
+            topBar.addView(pill(activity, extraText, PILL_BG, ACCENT_BLUE, v -> extraAction.run()));
         }
         main.addView(topBar);
 
@@ -557,17 +532,17 @@ final class SmartDownloadsSubScreens {
     private static TextView pill(Activity a, String label, int bg, int fg, View.OnClickListener onClick) {
         TextView btn = tv(a, label, 11, fg, true);
         btn.setPadding(Dim.dp(10), Dim.dp(6), Dim.dp(10), Dim.dp(6));
-        btn.setBackground(glass(14, bg, 0x33FFFFFF));
+        btn.setBackground(box(14, bg, 0));
         btn.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         btn.setOnClickListener(onClick);
         return btn;
     }
 
-    private static GradientDrawable glass(int radiusDp, int fill, int border) {
+    private static GradientDrawable box(int radiusDp, int fill, int border) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
         d.setCornerRadius(Dim.dp(radiusDp));
-        d.setStroke(Dim.dp(1), border);
+        if (border != 0) d.setStroke(Dim.dp(1), border);
         return d;
     }
 
@@ -612,17 +587,16 @@ final class SmartDownloadsSubScreens {
             clip.addRoundRect(rect, h / 2f, h / 2f, Path.Direction.CW);
             canvas.save();
             canvas.clipPath(clip);
-
-            paint.setColor(0xFF1E2233);
+            paint.setColor(0xFF27272A);
             canvas.drawRect(0, 0, w, h, paint);
 
             float otherW = (Math.max(0f, usedBytes - smartBytes) / (float) totalBytes) * w;
             float smartW = smartBytes > 0 ? Math.max(Dim.dp(8), (smartBytes / (float) totalBytes) * w) : 0f;
             if (otherW + smartW > w) otherW = Math.max(0f, w - smartW);
 
-            if (otherW > 0f) { paint.setColor(0xFF64748B); canvas.drawRect(0, 0, otherW, h, paint); }
+            if (otherW > 0f) { paint.setColor(0xFF52525B); canvas.drawRect(0, 0, otherW, h, paint); }
             if (smartW > 0f) {
-                paint.setShader(new LinearGradient(otherW, 0, otherW + smartW, 0, ACCENT_PURPLE, ACCENT_PINK, Shader.TileMode.CLAMP));
+                paint.setShader(new LinearGradient(otherW, 0, otherW + smartW, 0, ACCENT_ORANGE, 0xFFFF9E40, Shader.TileMode.CLAMP));
                 canvas.drawRect(otherW, 0, otherW + smartW, h, paint);
                 paint.setShader(null);
             }
@@ -663,16 +637,15 @@ final class SmartDownloadsSubScreens {
             paint.setShader(null);
             paint.setColor(BG_BASE);
             canvas.drawRect(0, 0, w, h, paint);
-            paint.setShader(new RadialGradient(w * 0.8f, h * 0.08f, w * 0.7f,
-                    new int[]{0x336366F1, 0x1AA855F7, 0x0007070D}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, w, h * 0.45f, paint);
+            paint.setShader(new RadialGradient(w * 0.5f, h * 0.05f, w * 0.75f,
+                    new int[]{0x33683412, 0x143B1E0B, 0x000F0F0F}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            cDraw(canvas, w, h);
             paint.setShader(null);
         }
 
+        private void cDraw(Canvas c, float w, float h) { c.drawRect(0, 0, w, h * 0.4f, paint); }
         @Override public void setAlpha(int a) {}
         @Override public void setColorFilter(@Nullable ColorFilter cf) {}
         @Override public int getOpacity() { return PixelFormat.OPAQUE; }
     }
-
-    // endregion
 }
