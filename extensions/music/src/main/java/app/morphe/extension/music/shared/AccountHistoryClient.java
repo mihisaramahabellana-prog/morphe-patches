@@ -91,11 +91,16 @@ public final class AccountHistoryClient {
     private static volatile List<UserPlaylist> cachedPlaylists = List.of();
     private static volatile long playlistsFetchedAtMs;
     private static volatile String lastPlaylistsDebug = "";
+    private static volatile String lastTracksDebug = "";
 
     private AccountHistoryClient() {}
 
     public static String getLastPlaylistsDebug() {
         return lastPlaylistsDebug;
+    }
+
+    public static String getLastTracksDebug() {
+        return lastTracksDebug;
     }
 
     public static boolean isAskMusicAdvancedEnabled() {
@@ -355,24 +360,57 @@ public final class AccountHistoryClient {
     public static synchronized List<HistoryTrack> getPlaylistTracks(String playlistId, int maxTracks) {
         Map<String, String> headers = accountHeaders;
         if (headers == null || playlistId.isEmpty() || maxTracks <= 0 || !isAnyFeatureEnabled()) {
+            lastTracksDebug = "skip:auth=" + (headers != null);
             return List.of();
         }
         try {
-            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", "VL" + stripVl(playlistId)));
-            List<JSONObject> shelves = new ArrayList<>();
-            WebRequests.collectRenderers(resp, "musicPlaylistShelfRenderer", shelves);
-            if (shelves.isEmpty()) WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
-
+            String rawId = stripVl(playlistId);
+            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", "VL" + rawId));
             List<HistoryTrack> out = new ArrayList<>();
-            for (JSONObject shelf : shelves) {
-                out.addAll(parseShelfTracks(shelf, "Playlist", maxTracks - out.size()));
+            Set<String> seen = new LinkedHashSet<>();
+
+            List<JSONObject> rows = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", rows);
+            for (JSONObject row : rows) {
                 if (out.size() >= maxTracks) break;
+                HistoryTrack t = parseListItemTrack(row);
+                if (t != null && seen.add(t.videoId())) out.add(t);
             }
+
+            List<JSONObject> pvRows = new ArrayList<>();
+            if (out.isEmpty()) {
+                WebRequests.collectRenderers(resp, "playlistVideoRenderer", pvRows);
+                for (JSONObject row : pvRows) {
+                    if (out.size() >= maxTracks) break;
+                    String vid = row.optString("videoId");
+                    String title = getText(row.opt("title")).trim();
+                    if (!vid.isEmpty() && !title.isEmpty() && seen.add(vid)) {
+                        out.add(new HistoryTrack(vid, title, getText(row.opt("shortBylineText")).trim(), "Playlist"));
+                    }
+                }
+            }
+
+            lastTracksDebug = "ok:pidLen=" + rawId.length() + ",rows=" + rows.size()
+                    + ",pv=" + pvRows.size() + ",out=" + out.size();
             return out;
         } catch (Exception ex) {
+            lastTracksDebug = "err:" + ex.getClass().getSimpleName() + ":" + ex.getMessage();
             RequestErrors.log("AccountHistoryClient.getPlaylistTracks", ex);
             return List.of();
         }
+    }
+
+    @Nullable
+    private static HistoryTrack parseListItemTrack(JSONObject row) {
+        String videoId = extractVideoId(row);
+        if (videoId.isEmpty()) return null;
+        JSONArray cols = row.optJSONArray("flexColumns");
+        String title = (cols != null && cols.length() > 0)
+                ? columnText(cols.optJSONObject(0)).trim() : getText(row.opt("title")).trim();
+        if (title.isEmpty()) return null;
+        String subtitle = (cols != null && cols.length() > 1)
+                ? columnText(cols.optJSONObject(1)).trim() : getText(row.opt("subtitle")).trim();
+        return new HistoryTrack(videoId, title, extractArtist(subtitle), "Playlist");
     }
 
     public static synchronized List<HistorySection> getHistorySections(boolean forceRefresh) {
