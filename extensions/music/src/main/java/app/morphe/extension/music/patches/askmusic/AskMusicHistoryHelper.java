@@ -72,8 +72,6 @@ final class AskMusicHistoryHelper {
         StringBuilder out = new StringBuilder();
         Set<String> seenIds = new LinkedHashSet<>();
 
-        // Always include the cached lightweight playlist list while Advanced mode is on,
-        // so greetings/mixed-language questions ("hi මං හදපු playlists") never miss it.
         List<UserPlaylist> playlists = AccountHistoryClient.getUserPlaylists(MAX_PLAYLISTS, false);
         UserPlaylist matchedPlaylist = findMentionedPlaylist(playlists, playlistQuery, convLower);
         if (!playlists.isEmpty()) {
@@ -88,6 +86,9 @@ final class AskMusicHistoryHelper {
                         AccountHistoryClient.getPlaylistTracks(matchedPlaylist.playlistId(), MAX_PLAYLIST_TRACKS),
                         MAX_PLAYLIST_TRACKS, seenIds, songs, false);
             }
+        } else {
+            out.append("\nUser YouTube Music playlists: none (debug=")
+                    .append(AccountHistoryClient.getLastPlaylistsDebug()).append(")\n");
         }
 
         boolean needHistory = !query.isEmpty() || wanted.stream().anyMatch(s -> !s.equals("liked") && !s.equals("playlists"));
