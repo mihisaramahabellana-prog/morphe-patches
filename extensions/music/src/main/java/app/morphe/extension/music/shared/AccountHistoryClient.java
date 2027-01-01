@@ -60,6 +60,8 @@ public final class AccountHistoryClient {
             new Route(Route.Method.POST, "playlist/create?prettyPrint=false").compile();
     private static final Route.CompiledRoute EDIT_PLAYLIST =
             new Route(Route.Method.POST, "browse/edit_playlist?prettyPrint=false").compile();
+    private static final Route.CompiledRoute NEXT =
+            new Route(Route.Method.POST, "next?prettyPrint=false").compile();
 
     private static final String CLIENT_NAME = "ANDROID_MUSIC";
     private static final int CLIENT_ID = 21;
@@ -365,33 +367,39 @@ public final class AccountHistoryClient {
         }
         try {
             String rawId = stripVl(playlistId);
-            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", "VL" + rawId));
             List<HistoryTrack> out = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
 
-            List<JSONObject> rows = new ArrayList<>();
-            WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", rows);
-            for (JSONObject row : rows) {
+            // 1) Primary: youtubei/v1/next returns playlistPanelVideoRenderer items reliably on ANDROID_MUSIC.
+            JSONObject nextResp = post(headers, NEXT, createBody().put("playlistId", rawId));
+            List<JSONObject> panels = new ArrayList<>();
+            WebRequests.collectRenderers(nextResp, "playlistPanelVideoRenderer", panels);
+            for (JSONObject row : panels) {
                 if (out.size() >= maxTracks) break;
-                HistoryTrack t = parseListItemTrack(row);
-                if (t != null && seen.add(t.videoId())) out.add(t);
-            }
-
-            List<JSONObject> pvRows = new ArrayList<>();
-            if (out.isEmpty()) {
-                WebRequests.collectRenderers(resp, "playlistVideoRenderer", pvRows);
-                for (JSONObject row : pvRows) {
-                    if (out.size() >= maxTracks) break;
-                    String vid = row.optString("videoId");
-                    String title = getText(row.opt("title")).trim();
-                    if (!vid.isEmpty() && !title.isEmpty() && seen.add(vid)) {
-                        out.add(new HistoryTrack(vid, title, getText(row.opt("shortBylineText")).trim(), "Playlist"));
-                    }
+                String vid = row.optString("videoId");
+                String title = getText(row.opt("title")).trim();
+                String byline = getText(row.opt("shortBylineText")).trim();
+                if (byline.isEmpty()) byline = getText(row.opt("longBylineText")).trim();
+                if (!vid.isEmpty() && !title.isEmpty() && seen.add(vid)) {
+                    out.add(new HistoryTrack(vid, title, extractArtist(byline), "Playlist"));
                 }
             }
 
-            lastTracksDebug = "ok:pidLen=" + rawId.length() + ",rows=" + rows.size()
-                    + ",pv=" + pvRows.size() + ",out=" + out.size();
+            // 2) Fallback: browse VL<playlistId>
+            int browseRows = 0;
+            if (out.isEmpty()) {
+                JSONObject browseResp = post(headers, BROWSE, createBody().put("browseId", "VL" + rawId));
+                List<JSONObject> rows = new ArrayList<>();
+                WebRequests.collectRenderers(browseResp, "musicResponsiveListItemRenderer", rows);
+                browseRows = rows.size();
+                for (JSONObject row : rows) {
+                    if (out.size() >= maxTracks) break;
+                    HistoryTrack t = parseListItemTrack(row);
+                    if (t != null && seen.add(t.videoId())) out.add(t);
+                }
+            }
+
+            lastTracksDebug = "ok:panels=" + panels.size() + ",browseRows=" + browseRows + ",out=" + out.size();
             return out;
         } catch (Exception ex) {
             lastTracksDebug = "err:" + ex.getClass().getSimpleName() + ":" + ex.getMessage();
