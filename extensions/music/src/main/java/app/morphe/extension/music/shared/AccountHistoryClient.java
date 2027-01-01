@@ -73,6 +73,7 @@ public final class AccountHistoryClient {
     private static final String[] ACCOUNT_ENDPOINTS = {"browse", "next", "player"};
 
     private static final long CACHE_TTL_MS = TimeUnit.MINUTES.toMillis(10);
+    private static final int MAX_LIBRARY_PAGES = 5;
     private static final int MAX_LIKED_PAGES = 4;
     private static final int CONNECT_TIMEOUT_MS = 15_000;
     private static final int READ_TIMEOUT_MS = 20_000;
@@ -218,27 +219,41 @@ public final class AccountHistoryClient {
         }
 
         try {
-            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", LIBRARY_PLAYLISTS_BROWSE_ID));
             Map<String, UserPlaylist> found = new LinkedHashMap<>();
+            JSONObject body = createBody().put("browseId", LIBRARY_PLAYLISTS_BROWSE_ID);
 
-            List<JSONObject> twoRows = new ArrayList<>();
-            WebRequests.collectRenderers(resp, "musicTwoRowItemRenderer", twoRows);
-            for (JSONObject row : twoRows) {
+            for (int page = 0; page < MAX_LIBRARY_PAGES && found.size() < limit; page++) {
+                JSONObject resp = post(headers, BROWSE, body);
+
+                List<JSONObject> twoRows = new ArrayList<>();
+                WebRequests.collectRenderers(resp, "musicTwoRowItemRenderer", twoRows);
+                for (JSONObject row : twoRows) {
+                    if (found.size() >= limit) break;
+                    addPlaylistItem(row, InnertubeText.of(row.optJSONObject("title")).trim(),
+                            InnertubeText.of(row.optJSONObject("subtitle")).trim(), found);
+                }
+
+                List<JSONObject> listRows = new ArrayList<>();
+                WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", listRows);
+                for (JSONObject row : listRows) {
+                    if (found.size() >= limit) break;
+                    JSONArray cols = row.optJSONArray("flexColumns");
+                    if (cols == null || cols.length() == 0) continue;
+                    addPlaylistItem(row, columnText(cols.optJSONObject(0)).trim(),
+                            cols.length() > 1 ? columnText(cols.optJSONObject(1)).trim() : "", found);
+                }
+
                 if (found.size() >= limit) break;
-                addPlaylistItem(row, InnertubeText.of(row.optJSONObject("title")).trim(),
-                        InnertubeText.of(row.optJSONObject("subtitle")).trim(), found);
+                List<JSONObject> cont = new ArrayList<>();
+                WebRequests.collectRenderers(resp, "nextContinuationData", cont);
+                if (cont.isEmpty()) break;
+                String token = cont.get(0).optString("continuation");
+                if (token.isEmpty()) break;
+                body = createBody().put("continuation", token);
             }
 
-            List<JSONObject> listRows = new ArrayList<>();
-            WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", listRows);
-            for (JSONObject row : listRows) {
-                if (found.size() >= limit) break;
-                JSONArray cols = row.optJSONArray("flexColumns");
-                if (cols == null || cols.length() == 0) continue;
-                addPlaylistItem(row, columnText(cols.optJSONObject(0)).trim(),
-                        cols.length() > 1 ? columnText(cols.optJSONObject(1)).trim() : "", found);
-            }
-
+            final int count = found.size();
+            Logger.printDebug(() -> "AccountHistoryClient: loaded playlists=" + count);
             cachedPlaylists = List.copyOf(found.values());
             playlistsFetchedAtMs = now;
             return cachedPlaylists;
@@ -251,12 +266,34 @@ public final class AccountHistoryClient {
     private static void addPlaylistItem(JSONObject row, String title, String subtitle,
                                         Map<String, UserPlaylist> out) {
         if (title.isEmpty() || BACKUP_PLAYLIST_TITLE.equals(title)) return;
-        JSONObject browse = JsonUtils.findObject(row, "navigationEndpoint", "browseEndpoint");
-        if (browse == null) return;
-        String bid = browse.optString("browseId");
-        if (!bid.startsWith("VL")) return;
-        String pid = stripVl(bid);
+        String pid = row.optString("playlistId");
+        if (pid.isEmpty()) {
+            String bid = findPlaylistBrowseId(row);
+            if (bid != null) pid = stripVl(bid);
+        }
         if (!pid.isEmpty()) out.putIfAbsent(pid, new UserPlaylist(pid, title, subtitle));
+    }
+
+    @Nullable
+    private static String findPlaylistBrowseId(@Nullable Object node) {
+        if (node instanceof JSONObject obj) {
+            String bid = obj.optString("browseId");
+            if (bid.startsWith("VL")) return bid;
+
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String key = it.next();
+                // Skip menu items because they can contain mix/radio ids instead of the playlist id.
+                if ("menu".equals(key)) continue;
+                String found = findPlaylistBrowseId(obj.opt(key));
+                if (found != null) return found;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = findPlaylistBrowseId(arr.opt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     public static synchronized List<HistoryTrack> getPlaylistTracks(String playlistId, int maxTracks) {
