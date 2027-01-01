@@ -6,6 +6,10 @@
 
 package app.morphe.extension.music.patches.askmusic;
 
+import static app.morphe.extension.shared.StringRef.str;
+
+import androidx.annotation.Nullable;
+
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -20,15 +24,21 @@ import app.morphe.extension.music.patches.smartdownloads.SmartDownloadsPatch;
 import app.morphe.extension.music.shared.AccountHistoryClient;
 import app.morphe.extension.music.shared.AccountHistoryClient.HistorySection;
 import app.morphe.extension.music.shared.AccountHistoryClient.HistoryTrack;
+import app.morphe.extension.music.shared.AccountHistoryClient.UserPlaylist;
+import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.OfflineVideoExporter;
 import app.morphe.extension.shared.utils.JsonUtils;
 
 /**
- * Lets AskMusic inspect relevant slices of YouTube Music listening history and liked songs on demand.
+ * Lets AskMusic inspect listening history, liked songs, and library playlists,
+ * and add tracks to existing YouTube Music playlists.
  */
 final class AskMusicHistoryHelper {
 
     private static final int MAX_SLICE_TRACKS = 20;
+    private static final int MAX_PLAYLISTS = 30;
+    private static final int MAX_PLAYLIST_TRACKS = 25;
     private static final int MAX_LIKED_LOOKUP = 60;
     private static final int MAX_SEARCH_MATCHES = 12;
 
@@ -39,9 +49,10 @@ final class AskMusicHistoryHelper {
             return "";
         }
         return """
-                - historySlices: array of account history slices to inspect only if helpful \
-                (choose from: "today", "yesterday", "this_week", "last_week", "older", "liked", "weekly_habits"), or [].
-                - historyQuery: optional short artist/song keyword to search inside account history and likes, or "".
+                - historySlices: array of account slices to inspect only if needed \
+                (from: "today", "yesterday", "this_week", "last_week", "older", "liked", "weekly_habits", "playlists"), or [].
+                - historyQuery: optional artist/song keyword to search in history/likes, or "".
+                - playlistQuery: optional name of an existing user playlist to inspect its tracks, or "".
                 """;
     }
 
@@ -51,23 +62,46 @@ final class AskMusicHistoryHelper {
         }
         List<String> slices = JsonUtils.strings(lookup.optJSONArray("historySlices"));
         String query = lookup.optString("historyQuery").trim().toLowerCase(Locale.ROOT);
-        if (slices.isEmpty() && query.isEmpty()) return "";
+        String playlistQuery = lookup.optString("playlistQuery").trim().toLowerCase(Locale.ROOT);
+        if (slices.isEmpty() && query.isEmpty() && playlistQuery.isEmpty()) return "";
 
         Set<String> wanted = new LinkedHashSet<>();
         for (String s : slices) wanted.add(s.trim().toLowerCase(Locale.ROOT));
 
-        boolean needHistory = !query.isEmpty() || wanted.stream().anyMatch(s -> !s.equals("liked"));
+        boolean needHistory = !query.isEmpty() || wanted.stream().anyMatch(s -> !s.equals("liked") && !s.equals("playlists"));
         List<HistorySection> sections = needHistory ? AccountHistoryClient.getHistorySections(false) : List.of();
         List<HistoryTrack> liked = (wanted.contains("liked") || !query.isEmpty())
                 ? AccountHistoryClient.getLikedSongs(MAX_LIKED_LOOKUP, false) : List.of();
 
         StringBuilder out = new StringBuilder();
+        Set<String> seenIds = new LinkedHashSet<>();
+
+        if (wanted.contains("playlists") || !playlistQuery.isEmpty()) {
+            List<UserPlaylist> playlists = AccountHistoryClient.getUserPlaylists(MAX_PLAYLISTS, false);
+            if (!playlists.isEmpty()) {
+                out.append("\nUser YouTube Music playlists:\n");
+                UserPlaylist matched = null;
+                for (UserPlaylist pl : playlists) {
+                    out.append("- [playlistId: ").append(pl.playlistId()).append("] ").append(pl.title());
+                    if (!pl.subtitle().isEmpty()) out.append(" (").append(pl.subtitle()).append(')');
+                    out.append('\n');
+                    if (!playlistQuery.isEmpty() && matched == null
+                            && pl.title().toLowerCase(Locale.ROOT).contains(playlistQuery)) {
+                        matched = pl;
+                    }
+                }
+                if (matched != null) {
+                    appendTracks(out, "Tracks in \"" + matched.title() + '"',
+                            AccountHistoryClient.getPlaylistTracks(matched.playlistId(), MAX_PLAYLIST_TRACKS),
+                            MAX_PLAYLIST_TRACKS, seenIds, songs, false);
+                }
+            }
+        }
+
         if (wanted.contains("weekly_habits") || wanted.contains("this_week")) {
             String habits = AccountHistoryClient.buildWeeklyHabitSummary(sections, 5, 10);
             if (!habits.isEmpty()) out.append('\n').append(habits);
         }
-
-        Set<String> seenIds = new LinkedHashSet<>();
         for (HistorySection sec : sections) {
             if (wanted.contains(sec.key())) {
                 appendTracks(out, "History (" + sec.title() + ")", sec.tracks(), MAX_SLICE_TRACKS, seenIds, songs, false);
@@ -83,6 +117,38 @@ final class AskMusicHistoryHelper {
             appendTracks(out, "History matches for \"" + query + '"', matches, MAX_SEARCH_MATCHES, seenIds, songs, false);
         }
         return out.toString();
+    }
+
+    static void addToExistingPlaylist(@Nullable JSONObject action, List<Track> tracks, @Nullable Track playing) {
+        if (action == null || !AccountHistoryClient.isAuthenticated()) return;
+        String playlistId = action.optString("playlistId").trim();
+        if (playlistId.isEmpty()) return;
+
+        List<String> requestedIds = JsonUtils.strings(action.optJSONArray("videoIds"));
+        Utils.runOnBackgroundThread(() -> {
+            try {
+                List<String> ids = new ArrayList<>();
+                for (String id : requestedIds) if (!id.isEmpty()) ids.add(id);
+                if (ids.isEmpty()) {
+                    for (Track t : tracks) {
+                        String vid = AskMusicPlaylists.videoId(t);
+                        if (vid != null) ids.add(vid);
+                    }
+                }
+                if (ids.isEmpty() && playing != null && !playing.videoId().isEmpty()) {
+                    ids.add(playing.videoId());
+                }
+                if (ids.isEmpty()) {
+                    Utils.showToastLong(str("morphe_music_ask_music_not_found"));
+                    return;
+                }
+                AccountHistoryClient.addVideosToPlaylist(playlistId, ids);
+                Utils.showToastLong(str("morphe_music_ask_music_synced"));
+            } catch (Exception ex) {
+                Logger.printInfo(() -> "Could not add tracks to playlist", ex);
+                Utils.showToastLong(str("morphe_music_ask_music_sync_failed", ex.getMessage()));
+            }
+        });
     }
 
     private static void collectMatches(List<HistoryTrack> source, String query, List<HistoryTrack> out) {
