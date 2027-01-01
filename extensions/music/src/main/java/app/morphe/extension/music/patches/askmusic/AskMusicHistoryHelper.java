@@ -30,10 +30,6 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.OfflineVideoExporter;
 import app.morphe.extension.shared.utils.JsonUtils;
 
-/**
- * Lets AskMusic inspect listening history, liked songs, and library playlists,
- * and add tracks to existing YouTube Music playlists.
- */
 final class AskMusicHistoryHelper {
 
     private static final int MAX_SLICE_TRACKS = 20;
@@ -73,21 +69,14 @@ final class AskMusicHistoryHelper {
         Set<String> wanted = new LinkedHashSet<>();
         for (String s : slices) wanted.add(s.trim().toLowerCase(Locale.ROOT));
 
-        // Always load cached/lightweight playlist list when playlists or conversation context might reference one.
-        List<UserPlaylist> playlists = AccountHistoryClient.getUserPlaylists(MAX_PLAYLISTS, false);
-        UserPlaylist matchedPlaylist = findMentionedPlaylist(playlists, playlistQuery, convLower);
-
-        if (slices.isEmpty() && query.isEmpty() && matchedPlaylist == null) return "";
-
-        boolean needHistory = !query.isEmpty() || wanted.stream().anyMatch(s -> !s.equals("liked") && !s.equals("playlists"));
-        List<HistorySection> sections = needHistory ? AccountHistoryClient.getHistorySections(false) : List.of();
-        List<HistoryTrack> liked = (wanted.contains("liked") || !query.isEmpty())
-                ? AccountHistoryClient.getLikedSongs(MAX_LIKED_LOOKUP, false) : List.of();
-
         StringBuilder out = new StringBuilder();
         Set<String> seenIds = new LinkedHashSet<>();
 
-        if (!playlists.isEmpty() && (wanted.contains("playlists") || matchedPlaylist != null)) {
+        // Always include the cached lightweight playlist list while Advanced mode is on,
+        // so greetings/mixed-language questions ("hi මං හදපු playlists") never miss it.
+        List<UserPlaylist> playlists = AccountHistoryClient.getUserPlaylists(MAX_PLAYLISTS, false);
+        UserPlaylist matchedPlaylist = findMentionedPlaylist(playlists, playlistQuery, convLower);
+        if (!playlists.isEmpty()) {
             out.append("\nUser YouTube Music playlists:\n");
             for (UserPlaylist pl : playlists) {
                 out.append("- [playlistId: ").append(pl.playlistId()).append("] ").append(pl.title());
@@ -100,6 +89,11 @@ final class AskMusicHistoryHelper {
                         MAX_PLAYLIST_TRACKS, seenIds, songs, false);
             }
         }
+
+        boolean needHistory = !query.isEmpty() || wanted.stream().anyMatch(s -> !s.equals("liked") && !s.equals("playlists"));
+        List<HistorySection> sections = needHistory ? AccountHistoryClient.getHistorySections(false) : List.of();
+        List<HistoryTrack> liked = (wanted.contains("liked") || !query.isEmpty())
+                ? AccountHistoryClient.getLikedSongs(MAX_LIKED_LOOKUP, false) : List.of();
 
         if (wanted.contains("weekly_habits") || wanted.contains("this_week")) {
             String habits = AccountHistoryClient.buildWeeklyHabitSummary(sections, 5, 10);
