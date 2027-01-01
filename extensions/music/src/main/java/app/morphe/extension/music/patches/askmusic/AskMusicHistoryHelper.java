@@ -82,9 +82,14 @@ final class AskMusicHistoryHelper {
                 out.append('\n');
             }
             if (matchedPlaylist != null) {
-                appendTracks(out, "Tracks in \"" + matchedPlaylist.title() + '"',
-                        AccountHistoryClient.getPlaylistTracks(matchedPlaylist.playlistId(), MAX_PLAYLIST_TRACKS),
-                        MAX_PLAYLIST_TRACKS, seenIds, songs, false);
+                List<HistoryTrack> pTracks = AccountHistoryClient.getPlaylistTracks(matchedPlaylist.playlistId(), MAX_PLAYLIST_TRACKS);
+                if (!pTracks.isEmpty()) {
+                    appendTracks(out, "Tracks in \"" + matchedPlaylist.title() + '"', pTracks,
+                            MAX_PLAYLIST_TRACKS, seenIds, songs, false);
+                } else {
+                    out.append("\nTracks in \"").append(matchedPlaylist.title())
+                            .append("\": none (debug=").append(AccountHistoryClient.getLastTracksDebug()).append(")\n");
+                }
             }
         } else {
             out.append("\nUser YouTube Music playlists: none (debug=")
