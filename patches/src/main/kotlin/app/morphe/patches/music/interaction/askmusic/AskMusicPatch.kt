@@ -2,7 +2,7 @@
  * Copyright 2026 Morphe.
  * https://github.com/MorpheApp/morphe-patches/pull/6285
  *
- * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
  */
 
 package app.morphe.patches.music.interaction.askmusic
@@ -14,6 +14,8 @@ import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
 import app.morphe.patches.music.misc.toolbar.addToolbarButton
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
+import app.morphe.patches.shared.misc.request.buildRequestPatch
+import app.morphe.patches.shared.misc.request.hookBuildRequest
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
@@ -22,6 +24,7 @@ import app.morphe.patches.shared.misc.settings.preference.TextPreference
 import app.morphe.patches.shared.misc.settings.preference.seekBarPreference
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/music/patches/askmusic/AskMusicPatch;"
+private const val ACCOUNT_HISTORY_CLASS = "Lapp/morphe/extension/music/shared/AccountHistoryClient;"
 
 @Suppress("unused")
 val askMusicPatch = patch(
@@ -32,8 +35,7 @@ val askMusicPatch = patch(
     dependsOn(
         sharedExtensionPatch,
         settingsPatch,
-        // Voice input in the chat needs package visibility of the speech recognition service.
-        // Root installations keep the original manifest, and open the speech recognizer instead.
+        buildRequestPatch,
         patch {
             execute {
                 resourceXml("AndroidManifest.xml").use { manifest ->
@@ -57,6 +59,11 @@ val askMusicPatch = patch(
                 sorting = PreferenceScreenPreference.Sorting.UNSORTED,
                 preferences = setOf(
                     SwitchPreference("morphe_music_ask_music_enabled", summary = true),
+                    SwitchPreference(
+                        key = "morphe_music_ask_music_advanced_mode",
+                        summary = true,
+                        tag = "app.morphe.extension.music.settings.preference.AskMusicAdvancedModePreference"
+                    ),
                     NonInteractivePreference(
                         key = "morphe_music_ask_music_open_studio",
                         tag = "app.morphe.extension.music.settings.preference.AskMusicStudioPreference",
@@ -73,6 +80,8 @@ val askMusicPatch = patch(
                 )
             )
         )
+
+        hookBuildRequest("$ACCOUNT_HISTORY_CLASS->setRequestHeaders")
 
         addToolbarButton(
             "morphe_ask_music_menu_item",
