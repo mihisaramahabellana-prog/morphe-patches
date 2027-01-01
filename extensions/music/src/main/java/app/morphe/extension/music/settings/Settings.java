@@ -842,6 +842,13 @@ public class Settings extends SharedYouTubeSettings {
                 SmartDownloadsManager.MIN_MAX_SONGS, 1000, 10, ""));
         SeekBarPreference.register(new SeekBarConfig(SMART_DOWNLOADS_MAX_STORAGE,
                 SmartDownloadsManager.MIN_MAX_STORAGE_MB, 20000, 250, " MB"));
+        SeekBarPreference.register(new SeekBarConfig(
+            SMART_DOWNLOADS_LIKED_LIMIT,
+            10,
+            200,
+            5,
+            ""
+        ));
         SeekBarPreference.register(new SeekBarConfig(SOUNDPROOF_MINIMUM_AI_PERCENT,
                 5, 100, 5, "%"));
         SeekBarPreference.register(new SeekBarConfig(SOUNDPROOF_MINIMUM_VOTES,
