@@ -141,7 +141,7 @@ final class AskMusicSmartDownloads {
 
         List<String> matching = new ArrayList<>();
         for (SmartDownloadTrack t : findMatching(tracks, searchedTexts)) {
-            matching.add(t.displayName() + getTag(t.videoId()) + " [" + t.videoId() + ']');
+            matching.add(t.displayName() + getTag(t.videoId) + " [" + t.videoId + ']');
         }
         append(p, "Known songs matching message", matching, MAX_MATCHING_SONGS);
         return p.toString();
