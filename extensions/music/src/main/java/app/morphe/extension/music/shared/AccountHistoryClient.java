@@ -1,0 +1,394 @@
+/*
+ * Copyright 2026 Morphe.
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
+ */
+
+package app.morphe.extension.music.shared;
+
+import android.os.Build;
+import android.os.SystemClock;
+
+import androidx.annotation.Nullable;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.innertube.utils.InnertubeText;
+import app.morphe.extension.shared.requests.RequestErrors;
+import app.morphe.extension.shared.requests.Requester;
+import app.morphe.extension.shared.requests.Route;
+import app.morphe.extension.shared.utils.JsonUtils;
+
+/**
+ * Fetches authenticated YouTube Music listening history and liked songs when an opt-in feature is enabled.
+ * Keeps headers and parsed results strictly in memory and clears them on sign-out or disable.
+ */
+@SuppressWarnings("unused")
+public final class AccountHistoryClient {
+
+    public record HistoryTrack(String videoId, String title, String artist, String section) {
+        public String label() {
+            return artist.isEmpty() ? title : title + " - " + artist;
+        }
+    }
+
+    public record HistorySection(String key, String title, List<HistoryTrack> tracks) {
+    }
+
+    private static final String YT_API_URL = "https://youtubei.googleapis.com/youtubei/v1/";
+    private static final Route.CompiledRoute BROWSE =
+            new Route(Route.Method.POST, "browse?prettyPrint=false").compile();
+    private static final String CLIENT_NAME = "ANDROID_MUSIC";
+    private static final int CLIENT_ID = 21;
+    private static final String HISTORY_BROWSE_ID = "FEmusic_history";
+    private static final String LIKED_BROWSE_ID = "VLLM";
+
+    private static final String AUTH_HEADER = "Authorization";
+    private static final String[] ACCOUNT_HEADERS = {AUTH_HEADER, "X-Goog-Visitor-Id", "X-Goog-PageId"};
+    private static final String[] ACCOUNT_ENDPOINTS = {"browse", "next", "player"};
+
+    private static final long CACHE_TTL_MS = TimeUnit.MINUTES.toMillis(10);
+    private static final int MAX_LIKED_PAGES = 4;
+    private static final int CONNECT_TIMEOUT_MS = 15_000;
+    private static final int READ_TIMEOUT_MS = 20_000;
+
+    @Nullable
+    private static volatile Map<String, String> accountHeaders;
+    @Nullable
+    private static volatile Runnable onSessionReadyListener;
+
+    private static volatile List<HistorySection> cachedHistory = List.of();
+    private static volatile long historyFetchedAtMs;
+    private static volatile List<HistoryTrack> cachedLiked = List.of();
+    private static volatile long likedFetchedAtMs;
+    private static volatile int cachedLikedTarget;
+
+    private AccountHistoryClient() {}
+
+    public static boolean isAskMusicAdvancedEnabled() {
+        return Settings.ASK_MUSIC_ENABLED.get() && Settings.ASK_MUSIC_ADVANCED_MODE.get();
+    }
+
+    public static boolean isSmartDownloadsLikedEnabled() {
+        return Settings.SMART_DOWNLOADS.get() && Settings.SMART_DOWNLOADS_LIKED_SYNC.get();
+    }
+
+    private static boolean isAnyFeatureEnabled() {
+        return isAskMusicAdvancedEnabled() || isSmartDownloadsLikedEnabled();
+    }
+
+    public static void setOnSessionReadyListener(@Nullable Runnable listener) {
+        onSessionReadyListener = listener;
+        if (listener != null && accountHeaders != null) {
+            Utils.runOnBackgroundThread(listener);
+        }
+    }
+
+    /**
+     * Injection point from {@code buildRequestPatch}.
+     */
+    public static void setRequestHeaders(String url, Map<String, String> headers) {
+        try {
+            if (!isAnyFeatureEnabled()) {
+                clearSession();
+                return;
+            }
+            if (!url.startsWith(YT_API_URL)) return;
+
+            if (Utils.isNotEmpty(headers.get(AUTH_HEADER))) {
+                Map<String, String> next = new HashMap<>();
+                for (String name : ACCOUNT_HEADERS) {
+                    String val = headers.get(name);
+                    if (Utils.isNotEmpty(val)) next.put(name, val);
+                }
+                Map<String, String> prev = accountHeaders;
+                boolean accountChanged = prev != null && !next.getOrDefault("X-Goog-PageId", "")
+                        .equals(prev.getOrDefault("X-Goog-PageId", ""));
+                if (accountChanged) clearDataCache();
+
+                accountHeaders = next;
+                if ((prev == null || accountChanged) && onSessionReadyListener != null) {
+                    Utils.runOnBackgroundThread(onSessionReadyListener);
+                }
+            } else if (isAccountEndpoint(url)) {
+                clearSession();
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "AccountHistoryClient.setRequestHeaders failure", ex);
+        }
+    }
+
+    public static void clearSession() {
+        accountHeaders = null;
+        clearDataCache();
+    }
+
+    private static void clearDataCache() {
+        cachedHistory = List.of();
+        historyFetchedAtMs = 0L;
+        cachedLiked = List.of();
+        likedFetchedAtMs = 0L;
+        cachedLikedTarget = 0;
+    }
+
+    public static boolean isAuthenticated() {
+        return accountHeaders != null;
+    }
+
+    private static boolean isAccountEndpoint(String url) {
+        int start = YT_API_URL.length();
+        for (String ep : ACCOUNT_ENDPOINTS) {
+            int end = start + ep.length();
+            if (url.startsWith(ep, start) && (url.length() == end || url.charAt(end) == '?')) return true;
+        }
+        return false;
+    }
+
+    public static synchronized List<HistorySection> getHistorySections(boolean forceRefresh) {
+        Map<String, String> headers = accountHeaders;
+        if (headers == null || !isAnyFeatureEnabled()) return List.of();
+
+        long now = SystemClock.elapsedRealtime();
+        if (!forceRefresh && !cachedHistory.isEmpty() && now - historyFetchedAtMs < CACHE_TTL_MS) {
+            return cachedHistory;
+        }
+
+        try {
+            JSONObject resp = post(headers, createBody().put("browseId", HISTORY_BROWSE_ID));
+            List<JSONObject> shelves = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
+
+            List<HistorySection> sections = new ArrayList<>();
+            for (JSONObject shelf : shelves) {
+                String title = InnertubeText.of(shelf.optJSONObject("title")).trim();
+                if (title.isEmpty()) title = "Recent";
+                String key = normalizeSectionKey(title);
+                List<HistoryTrack> items = parseShelfTracks(shelf, title, Integer.MAX_VALUE);
+                if (!items.isEmpty()) sections.add(new HistorySection(key, title, items));
+            }
+            cachedHistory = List.copyOf(sections);
+            historyFetchedAtMs = now;
+            return cachedHistory;
+        } catch (Exception ex) {
+            RequestErrors.log("AccountHistoryClient.getHistorySections", ex);
+            return cachedHistory;
+        }
+    }
+
+    public static synchronized List<HistoryTrack> getLikedSongs(int limit, boolean forceRefresh) {
+        Map<String, String> headers = accountHeaders;
+        if (headers == null || limit <= 0 || !isAnyFeatureEnabled()) return List.of();
+
+        long now = SystemClock.elapsedRealtime();
+        if (!forceRefresh && !cachedLiked.isEmpty() && cachedLikedTarget >= limit
+                && now - likedFetchedAtMs < CACHE_TTL_MS) {
+            return cachedLiked.subList(0, Math.min(limit, cachedLiked.size()));
+        }
+
+        try {
+            List<HistoryTrack> out = new ArrayList<>();
+            Set<String> seen = new LinkedHashSet<>();
+            JSONObject body = createBody().put("browseId", LIKED_BROWSE_ID);
+
+            for (int page = 0; page < MAX_LIKED_PAGES && out.size() < limit; page++) {
+                JSONObject resp = post(headers, body);
+                List<JSONObject> shelves = new ArrayList<>();
+                WebRequests.collectRenderers(resp, "musicPlaylistShelfRenderer", shelves);
+                if (shelves.isEmpty()) WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
+
+                for (JSONObject shelf : shelves) {
+                    for (HistoryTrack t : parseShelfTracks(shelf, "Liked", limit - out.size())) {
+                        if (seen.add(t.videoId())) out.add(t);
+                    }
+                }
+                if (out.size() >= limit) break;
+
+                List<JSONObject> cont = new ArrayList<>();
+                WebRequests.collectRenderers(resp, "nextContinuationData", cont);
+                if (cont.isEmpty()) break;
+                String token = cont.get(0).optString("continuation");
+                if (token.isEmpty()) break;
+                body = createBody().put("continuation", token);
+            }
+
+            cachedLiked = List.copyOf(out);
+            likedFetchedAtMs = now;
+            cachedLikedTarget = limit;
+            return cachedLiked;
+        } catch (Exception ex) {
+            RequestErrors.log("AccountHistoryClient.getLikedSongs", ex);
+            return cachedLiked.subList(0, Math.min(limit, cachedLiked.size()));
+        }
+    }
+
+    /**
+     * Local, zero-token habit summary from recent history sections (e.g., for weekly mix requests).
+     */
+    public static String buildWeeklyHabitSummary(List<HistorySection> sections, int maxArtists, int maxRepeats) {
+        Map<String, Integer> artistCounts = new LinkedHashMap<>();
+        Map<String, Integer> trackCounts = new LinkedHashMap<>();
+        Map<String, HistoryTrack> trackById = new LinkedHashMap<>();
+
+        for (HistorySection sec : sections) {
+            if (!sec.key().equals("today") && !sec.key().equals("yesterday")
+                    && !sec.key().equals("this_week") && !sec.key().equals("recent")) {
+                continue;
+            }
+            for (HistoryTrack t : sec.tracks()) {
+                if (!t.artist().isEmpty()) {
+                    artistCounts.merge(t.artist(), 1, Integer::sum);
+                }
+                trackCounts.merge(t.videoId(), 1, Integer::sum);
+                trackById.putIfAbsent(t.videoId(), t);
+            }
+        }
+
+        List<Map.Entry<String, Integer>> topArtists = new ArrayList<>(artistCounts.entrySet());
+        topArtists.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+
+        List<Map.Entry<String, Integer>> repeats = new ArrayList<>(trackCounts.entrySet());
+        repeats.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+
+        StringBuilder sb = new StringBuilder();
+        if (!topArtists.isEmpty()) {
+            sb.append("Weekly top artists: ");
+            for (int i = 0; i < Math.min(maxArtists, topArtists.size()); i++) {
+                if (i > 0) sb.append(", ");
+                var e = topArtists.get(i);
+                sb.append(e.getKey()).append(" (").append(e.getValue()).append(')');
+            }
+            sb.append('\n');
+        }
+        if (!repeats.isEmpty()) {
+            sb.append("Weekly frequently played: ");
+            int added = 0;
+            for (var e : repeats) {
+                if (added >= maxRepeats) break;
+                HistoryTrack t = trackById.get(e.getKey());
+                if (t == null) continue;
+                if (added > 0) sb.append("; ");
+                sb.append(t.label()).append(" [").append(t.videoId()).append(']');
+                added++;
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static List<HistoryTrack> parseShelfTracks(JSONObject shelf, String sectionTitle, int max) {
+        List<HistoryTrack> out = new ArrayList<>();
+        JSONArray contents = shelf.optJSONArray("contents");
+        if (contents == null) return out;
+
+        for (int i = 0; i < contents.length() && out.size() < max; i++) {
+            JSONObject item = contents.optJSONObject(i);
+            if (item == null) continue;
+            JSONObject row = item.optJSONObject("musicResponsiveListItemRenderer");
+            if (row == null) continue;
+
+            String videoId = extractVideoId(row);
+            if (videoId.isEmpty()) continue;
+
+            JSONArray cols = row.optJSONArray("flexColumns");
+            if (cols == null || cols.length() == 0) continue;
+            String title = columnText(cols.optJSONObject(0)).trim();
+            if (title.isEmpty()) continue;
+
+            String subtitle = cols.length() > 1 ? columnText(cols.optJSONObject(1)).trim() : "";
+            String artist = extractArtist(subtitle);
+            out.add(new HistoryTrack(videoId, title, artist, sectionTitle));
+        }
+        return out;
+    }
+
+    private static String extractVideoId(JSONObject row) {
+        JSONObject itemData = row.optJSONObject("playlistItemData");
+        if (itemData != null) {
+            String vid = itemData.optString("videoId");
+            if (!vid.isEmpty()) return vid;
+        }
+        JSONObject watch = JsonUtils.findObject(row, "watchEndpoint");
+        return watch != null ? watch.optString("videoId") : "";
+    }
+
+    private static String columnText(@Nullable JSONObject column) {
+        JSONObject renderer = JsonUtils.findObject(column, "musicResponsiveListItemFlexColumnRenderer");
+        return renderer == null ? "" : InnertubeText.of(renderer.optJSONObject("text"));
+    }
+
+    private static String extractArtist(String subtitle) {
+        if (subtitle.isEmpty()) return "";
+        String[] parts = subtitle.split(" • ");
+        if (parts.length == 0) return "";
+        String first = parts[0].trim();
+        if ((first.equals("Song") || first.equals("Video")) && parts.length > 1) {
+            return parts[1].trim();
+        }
+        return first;
+    }
+
+    private static String normalizeSectionKey(String title) {
+        String lower = title.toLowerCase(Locale.ROOT).trim();
+        if (lower.contains("today")) return "today";
+        if (lower.contains("yesterday")) return "yesterday";
+        if (lower.contains("this week")) return "this_week";
+        if (lower.contains("last week")) return "last_week";
+        return "older";
+    }
+
+    private static JSONObject createBody() throws JSONException {
+        return new JSONObject().put("context", new JSONObject().put("client", new JSONObject()
+                .put("clientName", CLIENT_NAME)
+                .put("clientVersion", Utils.getAppVersionName())
+                .put("hl", Requester.getAppLocale().getLanguage())));
+    }
+
+    private static JSONObject post(Map<String, String> headers, JSONObject body) throws IOException, JSONException {
+        HttpURLConnection conn = Requester.getConnectionFromCompiledRoute(YT_API_URL, BROWSE);
+        try {
+            String appVersion = Utils.getAppVersionName();
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("User-Agent", "com.google.android.apps.youtube.music/"
+                    + appVersion + " (Linux; U; Android " + Build.VERSION.RELEASE + ") gzip");
+            conn.setRequestProperty("X-YouTube-Client-Name", String.valueOf(CLIENT_ID));
+            conn.setRequestProperty("X-YouTube-Client-Version", appVersion);
+            Requester.setHeaders(conn, headers);
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            Requester.writeBody(conn, body.toString().getBytes(StandardCharsets.UTF_8));
+
+            int status = conn.getResponseCode();
+            if (status == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                accountHeaders = null;
+                throw new IOException("HTTP 401");
+            }
+            if (status != Requester.HTTP_STATUS_CODE_SUCCESS) {
+                throw new IOException("HTTP " + status);
+            }
+            return Requester.parseJSONObject(conn);
+        } finally {
+            conn.disconnect();
+        }
+    }
+}
