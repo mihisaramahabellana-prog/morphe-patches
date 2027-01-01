@@ -38,8 +38,8 @@ import app.morphe.extension.shared.requests.Route;
 import app.morphe.extension.shared.utils.JsonUtils;
 
 /**
- * Fetches authenticated YouTube Music listening history and liked songs when an opt-in feature is enabled.
- * Keeps headers and parsed results strictly in memory and clears them on sign-out or disable.
+ * Fetches authenticated YouTube Music listening history, liked songs, and creates playlists
+ * when an opt-in feature is enabled. Keeps headers strictly in memory.
  */
 @SuppressWarnings("unused")
 public final class AccountHistoryClient {
@@ -56,6 +56,8 @@ public final class AccountHistoryClient {
     private static final String YT_API_URL = "https://youtubei.googleapis.com/youtubei/v1/";
     private static final Route.CompiledRoute BROWSE =
             new Route(Route.Method.POST, "browse?prettyPrint=false").compile();
+    private static final Route.CompiledRoute CREATE_PLAYLIST =
+            new Route(Route.Method.POST, "playlist/create?prettyPrint=false").compile();
     private static final String CLIENT_NAME = "ANDROID_MUSIC";
     private static final int CLIENT_ID = 21;
     private static final String HISTORY_BROWSE_ID = "FEmusic_history";
@@ -102,9 +104,6 @@ public final class AccountHistoryClient {
         }
     }
 
-    /**
-     * Injection point from {@code buildRequestPatch}.
-     */
     public static void setRequestHeaders(String url, Map<String, String> headers) {
         try {
             if (!isAnyFeatureEnabled()) {
@@ -162,6 +161,23 @@ public final class AccountHistoryClient {
         return false;
     }
 
+    public static String createYouTubePlaylist(String title, String description,
+                                               String privacyStatus, List<String> videoIds)
+            throws IOException, JSONException {
+        Map<String, String> headers = accountHeaders;
+        if (headers == null) throw new IOException("Session not authenticated");
+
+        JSONObject body = createBody()
+                .put("title", title)
+                .put("privacyStatus", privacyStatus.toUpperCase(Locale.ROOT))
+                .put("description", description);
+        if (!videoIds.isEmpty()) body.put("videoIds", new JSONArray(videoIds));
+
+        String id = post(headers, CREATE_PLAYLIST, body).optString("playlistId");
+        if (id.isEmpty()) throw new IOException("Playlist was not created");
+        return id;
+    }
+
     public static synchronized List<HistorySection> getHistorySections(boolean forceRefresh) {
         Map<String, String> headers = accountHeaders;
         if (headers == null || !isAnyFeatureEnabled()) return List.of();
@@ -172,7 +188,7 @@ public final class AccountHistoryClient {
         }
 
         try {
-            JSONObject resp = post(headers, createBody().put("browseId", HISTORY_BROWSE_ID));
+            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", HISTORY_BROWSE_ID));
             List<JSONObject> shelves = new ArrayList<>();
             WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
 
@@ -209,7 +225,7 @@ public final class AccountHistoryClient {
             JSONObject body = createBody().put("browseId", LIKED_BROWSE_ID);
 
             for (int page = 0; page < MAX_LIKED_PAGES && out.size() < limit; page++) {
-                JSONObject resp = post(headers, body);
+                JSONObject resp = post(headers, BROWSE, body);
                 List<JSONObject> shelves = new ArrayList<>();
                 WebRequests.collectRenderers(resp, "musicPlaylistShelfRenderer", shelves);
                 if (shelves.isEmpty()) WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
@@ -239,9 +255,6 @@ public final class AccountHistoryClient {
         }
     }
 
-    /**
-     * Local, zero-token habit summary from recent history sections (e.g., for weekly mix requests).
-     */
     public static String buildWeeklyHabitSummary(List<HistorySection> sections, int maxArtists, int maxRepeats) {
         Map<String, Integer> artistCounts = new LinkedHashMap<>();
         Map<String, Integer> trackCounts = new LinkedHashMap<>();
@@ -253,9 +266,7 @@ public final class AccountHistoryClient {
                 continue;
             }
             for (HistoryTrack t : sec.tracks()) {
-                if (!t.artist().isEmpty()) {
-                    artistCounts.merge(t.artist(), 1, Integer::sum);
-                }
+                if (!t.artist().isEmpty()) artistCounts.merge(t.artist(), 1, Integer::sum);
                 trackCounts.merge(t.videoId(), 1, Integer::sum);
                 trackById.putIfAbsent(t.videoId(), t);
             }
@@ -313,8 +324,7 @@ public final class AccountHistoryClient {
             if (title.isEmpty()) continue;
 
             String subtitle = cols.length() > 1 ? columnText(cols.optJSONObject(1)).trim() : "";
-            String artist = extractArtist(subtitle);
-            out.add(new HistoryTrack(videoId, title, artist, sectionTitle));
+            out.add(new HistoryTrack(videoId, title, extractArtist(subtitle), sectionTitle));
         }
         return out;
     }
@@ -339,9 +349,7 @@ public final class AccountHistoryClient {
         String[] parts = subtitle.split(" • ");
         if (parts.length == 0) return "";
         String first = parts[0].trim();
-        if ((first.equals("Song") || first.equals("Video")) && parts.length > 1) {
-            return parts[1].trim();
-        }
+        if ((first.equals("Song") || first.equals("Video")) && parts.length > 1) return parts[1].trim();
         return first;
     }
 
@@ -361,8 +369,9 @@ public final class AccountHistoryClient {
                 .put("hl", Requester.getAppLocale().getLanguage())));
     }
 
-    private static JSONObject post(Map<String, String> headers, JSONObject body) throws IOException, JSONException {
-        HttpURLConnection conn = Requester.getConnectionFromCompiledRoute(YT_API_URL, BROWSE);
+    private static JSONObject post(Map<String, String> headers, Route.CompiledRoute route, JSONObject body)
+            throws IOException, JSONException {
+        HttpURLConnection conn = Requester.getConnectionFromCompiledRoute(YT_API_URL, route);
         try {
             String appVersion = Utils.getAppVersionName();
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -383,9 +392,7 @@ public final class AccountHistoryClient {
                 accountHeaders = null;
                 throw new IOException("HTTP 401");
             }
-            if (status != Requester.HTTP_STATUS_CODE_SUCCESS) {
-                throw new IOException("HTTP " + status);
-            }
+            if (status != Requester.HTTP_STATUS_CODE_SUCCESS) throw new IOException("HTTP " + status);
             return Requester.parseJSONObject(conn);
         } finally {
             conn.disconnect();
