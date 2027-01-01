@@ -729,6 +729,8 @@ public class Settings extends SharedYouTubeSettings {
 
     // Ask Music
     public static final BooleanSetting ASK_MUSIC_ENABLED = new BooleanSetting("morphe_music_ask_music_enabled", FALSE, true);
+    public static final BooleanSetting ASK_MUSIC_ADVANCED_MODE =
+        new BooleanSetting("morphe_music_ask_music_advanced_mode", FALSE, parent(ASK_MUSIC_ENABLED));
     public static final IntegerSetting ASK_MUSIC_TRACK_COUNT = new IntegerSetting("morphe_music_ask_music_track_count", 15, parent(ASK_MUSIC_ENABLED));
     public static final StringSetting ASK_MUSIC_YOUTUBE_TOKEN = new StringSetting("morphe_music_ask_music_youtube_token", "", ImportExport.INCLUDE_SENSITIVE, parent(ASK_MUSIC_ENABLED));
     public static final StringSetting ASK_MUSIC_YOUTUBE_PRIVACY = new StringSetting("morphe_music_ask_music_youtube_privacy", "private", parent(ASK_MUSIC_ENABLED));
