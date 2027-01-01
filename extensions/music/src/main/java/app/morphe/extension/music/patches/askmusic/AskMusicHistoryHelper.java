@@ -44,29 +44,40 @@ final class AskMusicHistoryHelper {
 
     private AskMusicHistoryHelper() {}
 
+    static String getLookupSchemaHint() {
+        return isReady() ? ", \"historySlices\": [], \"historyQuery\": \"\", \"playlistQuery\": \"\"" : "";
+    }
+
     static String getLookupInstructions() {
-        if (!AccountHistoryClient.isAskMusicAdvancedEnabled() || !AccountHistoryClient.isAuthenticated()) {
-            return "";
-        }
+        if (!isReady()) return "";
         return """
-                - historySlices: array of account slices to inspect only if needed \
+                - historySlices: account slices to inspect if relevant \
                 (from: "today", "yesterday", "this_week", "last_week", "older", "liked", "weekly_habits", "playlists"), or [].
-                - historyQuery: optional artist/song keyword to search in history/likes, or "".
-                - playlistQuery: optional name of an existing user playlist to inspect its tracks, or "".
+                - historyQuery: artist/song keyword to search in history/likes, or "".
+                - playlistQuery: name of an existing user playlist to read its tracks (check prior turns if user says "it"/"that playlist"), or "".
                 """;
     }
 
-    static String buildContextForChat(JSONObject lookup, Map<String, Track> songs) {
-        if (!AccountHistoryClient.isAskMusicAdvancedEnabled() || !AccountHistoryClient.isAuthenticated()) {
-            return "";
-        }
+    private static boolean isReady() {
+        return AccountHistoryClient.isAskMusicAdvancedEnabled() && AccountHistoryClient.isAuthenticated();
+    }
+
+    static String buildContextForChat(JSONObject lookup, Map<String, Track> songs, String conversation) {
+        if (!isReady()) return "";
+
         List<String> slices = JsonUtils.strings(lookup.optJSONArray("historySlices"));
         String query = lookup.optString("historyQuery").trim().toLowerCase(Locale.ROOT);
         String playlistQuery = lookup.optString("playlistQuery").trim().toLowerCase(Locale.ROOT);
-        if (slices.isEmpty() && query.isEmpty() && playlistQuery.isEmpty()) return "";
+        String convLower = conversation.toLowerCase(Locale.ROOT);
 
         Set<String> wanted = new LinkedHashSet<>();
         for (String s : slices) wanted.add(s.trim().toLowerCase(Locale.ROOT));
+
+        // Always load cached/lightweight playlist list when playlists or conversation context might reference one.
+        List<UserPlaylist> playlists = AccountHistoryClient.getUserPlaylists(MAX_PLAYLISTS, false);
+        UserPlaylist matchedPlaylist = findMentionedPlaylist(playlists, playlistQuery, convLower);
+
+        if (slices.isEmpty() && query.isEmpty() && matchedPlaylist == null) return "";
 
         boolean needHistory = !query.isEmpty() || wanted.stream().anyMatch(s -> !s.equals("liked") && !s.equals("playlists"));
         List<HistorySection> sections = needHistory ? AccountHistoryClient.getHistorySections(false) : List.of();
@@ -76,25 +87,17 @@ final class AskMusicHistoryHelper {
         StringBuilder out = new StringBuilder();
         Set<String> seenIds = new LinkedHashSet<>();
 
-        if (wanted.contains("playlists") || !playlistQuery.isEmpty()) {
-            List<UserPlaylist> playlists = AccountHistoryClient.getUserPlaylists(MAX_PLAYLISTS, false);
-            if (!playlists.isEmpty()) {
-                out.append("\nUser YouTube Music playlists:\n");
-                UserPlaylist matched = null;
-                for (UserPlaylist pl : playlists) {
-                    out.append("- [playlistId: ").append(pl.playlistId()).append("] ").append(pl.title());
-                    if (!pl.subtitle().isEmpty()) out.append(" (").append(pl.subtitle()).append(')');
-                    out.append('\n');
-                    if (!playlistQuery.isEmpty() && matched == null
-                            && pl.title().toLowerCase(Locale.ROOT).contains(playlistQuery)) {
-                        matched = pl;
-                    }
-                }
-                if (matched != null) {
-                    appendTracks(out, "Tracks in \"" + matched.title() + '"',
-                            AccountHistoryClient.getPlaylistTracks(matched.playlistId(), MAX_PLAYLIST_TRACKS),
-                            MAX_PLAYLIST_TRACKS, seenIds, songs, false);
-                }
+        if (!playlists.isEmpty() && (wanted.contains("playlists") || matchedPlaylist != null)) {
+            out.append("\nUser YouTube Music playlists:\n");
+            for (UserPlaylist pl : playlists) {
+                out.append("- [playlistId: ").append(pl.playlistId()).append("] ").append(pl.title());
+                if (!pl.subtitle().isEmpty()) out.append(" (").append(pl.subtitle()).append(')');
+                out.append('\n');
+            }
+            if (matchedPlaylist != null) {
+                appendTracks(out, "Tracks in \"" + matchedPlaylist.title() + '"',
+                        AccountHistoryClient.getPlaylistTracks(matchedPlaylist.playlistId(), MAX_PLAYLIST_TRACKS),
+                        MAX_PLAYLIST_TRACKS, seenIds, songs, false);
             }
         }
 
@@ -117,6 +120,27 @@ final class AskMusicHistoryHelper {
             appendTracks(out, "History matches for \"" + query + '"', matches, MAX_SEARCH_MATCHES, seenIds, songs, false);
         }
         return out.toString();
+    }
+
+    @Nullable
+    private static UserPlaylist findMentionedPlaylist(List<UserPlaylist> playlists, String playlistQuery, String convLower) {
+        if (!playlistQuery.isEmpty()) {
+            for (UserPlaylist pl : playlists) {
+                if (pl.title().toLowerCase(Locale.ROOT).contains(playlistQuery)) return pl;
+            }
+        }
+        UserPlaylist lastMatch = null;
+        int lastIdx = -1;
+        for (UserPlaylist pl : playlists) {
+            String titleLower = pl.title().toLowerCase(Locale.ROOT).trim();
+            if (titleLower.length() < 3) continue;
+            int idx = convLower.lastIndexOf(titleLower);
+            if (idx > lastIdx) {
+                lastIdx = idx;
+                lastMatch = pl;
+            }
+        }
+        return lastMatch;
     }
 
     static void addToExistingPlaylist(@Nullable JSONObject action, List<Track> tracks, @Nullable Track playing) {
