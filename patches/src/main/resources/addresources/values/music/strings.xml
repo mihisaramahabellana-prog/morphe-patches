@@ -1770,7 +1770,11 @@ Use this account for the backup from now on?"</string>
     <string name="morphe_music_smart_downloads_sync_welcome_message">Hey I\'m back with your Favorites! Restored %1$s songs (%2$s queued to download)</string>
     <string name="morphe_music_smart_downloads_sync_banner_title">Hey I\'m back with your Favorites!</string>
     <string name="morphe_music_smart_downloads_sync_banner_subtitle">Missed you too! Your favorite Smart downloads are right back here</string>
-
+    <string name="morphe_music_smart_downloads_liked_sync_title">Download liked songs from account</string>
+    <string name="morphe_music_smart_downloads_liked_sync_summary">Automatically queue your recent YouTube Music liked songs for download.</string>
+    <string name="morphe_music_smart_downloads_liked_limit_title">Maximum liked songs</string>
+    <string name="morphe_music_smart_downloads_liked_limit_summary">Maximum number of recent liked songs to queue from your account.</string>
+   
     <!-- misc.translation.translationProviderSettingsPatch -->
     <string name="morphe_translation_screen_summary">Language and service used to translate comments</string>
     <string name="morphe_live_chat_translate_exclude_title">Excluded languages</string>
@@ -1949,7 +1953,12 @@ Use this account for the backup from now on?"</string>
     <string name="morphe_music_ask_music_save">Save</string>
     <string name="morphe_music_ask_music_saved">Saved %s and copied it as M3U</string>
     <string name="morphe_music_ask_music_replace_message">Replace %s with another song</string>
-
+    <string name="morphe_music_ask_music_advanced_mode_title">Advanced mode</string>
+    <string name="morphe_music_ask_music_advanced_mode_summary">Allow Ask Music to inspect relevant slices of your YouTube Music listening history and liked songs.</string>
+    <string name="morphe_music_ask_music_advanced_mode_dialog_title">Enable Advanced mode?</string>
+    <string name="morphe_music_ask_music_advanced_mode_dialog_message">Advanced mode accesses your YouTube Music listening history and liked songs to tailor recommendations.\n\nMorphe does not collect or store any of your personal data. Because selected song history is sent to your configured AI provider, please check your AI provider\'s privacy policy before enabling.</string>
+    <string name="morphe_music_ask_music_advanced_mode_enable">Enable</string>
+   
     <!-- interaction.spectrogram.spectrogramPatch -->
     <string name="morphe_music_spectrogram_title">Spectrogram</string>
     <string name="morphe_music_spectrogram_button_summary">Shows a live spectrogram of the song</string>
