@@ -38,7 +38,7 @@ import app.morphe.extension.shared.requests.Route;
 import app.morphe.extension.shared.utils.JsonUtils;
 
 /**
- * Fetches authenticated YouTube Music listening history, liked songs, and creates playlists
+ * Fetches authenticated YouTube Music history, liked songs, and playlists, and creates/edits playlists
  * when an opt-in feature is enabled. Keeps headers strictly in memory.
  */
 @SuppressWarnings("unused")
@@ -53,15 +53,23 @@ public final class AccountHistoryClient {
     public record HistorySection(String key, String title, List<HistoryTrack> tracks) {
     }
 
+    public record UserPlaylist(String playlistId, String title, String subtitle) {
+    }
+
     private static final String YT_API_URL = "https://youtubei.googleapis.com/youtubei/v1/";
     private static final Route.CompiledRoute BROWSE =
             new Route(Route.Method.POST, "browse?prettyPrint=false").compile();
     private static final Route.CompiledRoute CREATE_PLAYLIST =
             new Route(Route.Method.POST, "playlist/create?prettyPrint=false").compile();
+    private static final Route.CompiledRoute EDIT_PLAYLIST =
+            new Route(Route.Method.POST, "browse/edit_playlist?prettyPrint=false").compile();
+
     private static final String CLIENT_NAME = "ANDROID_MUSIC";
     private static final int CLIENT_ID = 21;
     private static final String HISTORY_BROWSE_ID = "FEmusic_history";
     private static final String LIKED_BROWSE_ID = "VLLM";
+    private static final String LIBRARY_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists";
+    private static final String BACKUP_PLAYLIST_TITLE = "Morphe Smart Downloads Backup";
 
     private static final String AUTH_HEADER = "Authorization";
     private static final String[] ACCOUNT_HEADERS = {AUTH_HEADER, "X-Goog-Visitor-Id", "X-Goog-PageId"};
@@ -82,6 +90,8 @@ public final class AccountHistoryClient {
     private static volatile List<HistoryTrack> cachedLiked = List.of();
     private static volatile long likedFetchedAtMs;
     private static volatile int cachedLikedTarget;
+    private static volatile List<UserPlaylist> cachedPlaylists = List.of();
+    private static volatile long playlistsFetchedAtMs;
 
     private AccountHistoryClient() {}
 
@@ -146,6 +156,8 @@ public final class AccountHistoryClient {
         cachedLiked = List.of();
         likedFetchedAtMs = 0L;
         cachedLikedTarget = 0;
+        cachedPlaylists = List.of();
+        playlistsFetchedAtMs = 0L;
     }
 
     public static boolean isAuthenticated() {
@@ -175,7 +187,102 @@ public final class AccountHistoryClient {
 
         String id = post(headers, CREATE_PLAYLIST, body).optString("playlistId");
         if (id.isEmpty()) throw new IOException("Playlist was not created");
+        playlistsFetchedAtMs = 0L;
         return id;
+    }
+
+    public static void addVideosToPlaylist(String playlistId, List<String> videoIds)
+            throws IOException, JSONException {
+        Map<String, String> headers = accountHeaders;
+        if (headers == null) throw new IOException("Session not authenticated");
+        if (videoIds.isEmpty()) return;
+
+        JSONArray actions = new JSONArray();
+        for (String vid : videoIds) {
+            if (vid == null || vid.isEmpty()) continue;
+            actions.put(new JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", vid));
+        }
+        if (actions.length() == 0) return;
+
+        JSONObject resp = post(headers, EDIT_PLAYLIST,
+                createBody().put("playlistId", stripVl(playlistId)).put("actions", actions));
+        String status = resp.optString("status");
+        if (!"STATUS_SUCCEEDED".equals(status)) throw new IOException("Failed to add tracks: " + status);
+        playlistsFetchedAtMs = 0L;
+    }
+
+    public static synchronized List<UserPlaylist> getUserPlaylists(int limit, boolean forceRefresh) {
+        Map<String, String> headers = accountHeaders;
+        if (headers == null || limit <= 0 || !isAnyFeatureEnabled()) return List.of();
+
+        long now = SystemClock.elapsedRealtime();
+        if (!forceRefresh && !cachedPlaylists.isEmpty() && now - playlistsFetchedAtMs < CACHE_TTL_MS) {
+            return cachedPlaylists.subList(0, Math.min(limit, cachedPlaylists.size()));
+        }
+
+        try {
+            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", LIBRARY_PLAYLISTS_BROWSE_ID));
+            Map<String, UserPlaylist> found = new LinkedHashMap<>();
+
+            List<JSONObject> twoRows = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicTwoRowItemRenderer", twoRows);
+            for (JSONObject row : twoRows) {
+                if (found.size() >= limit) break;
+                addPlaylistItem(row, InnertubeText.of(row.optJSONObject("title")).trim(),
+                        InnertubeText.of(row.optJSONObject("subtitle")).trim(), found);
+            }
+
+            List<JSONObject> listRows = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", listRows);
+            for (JSONObject row : listRows) {
+                if (found.size() >= limit) break;
+                JSONArray cols = row.optJSONArray("flexColumns");
+                if (cols == null || cols.length() == 0) continue;
+                addPlaylistItem(row, columnText(cols.optJSONObject(0)).trim(),
+                        cols.length() > 1 ? columnText(cols.optJSONObject(1)).trim() : "", found);
+            }
+
+            cachedPlaylists = List.copyOf(found.values());
+            playlistsFetchedAtMs = now;
+            return cachedPlaylists;
+        } catch (Exception ex) {
+            RequestErrors.log("AccountHistoryClient.getUserPlaylists", ex);
+            return cachedPlaylists.subList(0, Math.min(limit, cachedPlaylists.size()));
+        }
+    }
+
+    private static void addPlaylistItem(JSONObject row, String title, String subtitle,
+                                        Map<String, UserPlaylist> out) {
+        if (title.isEmpty() || BACKUP_PLAYLIST_TITLE.equals(title)) return;
+        JSONObject browse = JsonUtils.findObject(row, "navigationEndpoint", "browseEndpoint");
+        if (browse == null) return;
+        String bid = browse.optString("browseId");
+        if (!bid.startsWith("VL")) return;
+        String pid = stripVl(bid);
+        if (!pid.isEmpty()) out.putIfAbsent(pid, new UserPlaylist(pid, title, subtitle));
+    }
+
+    public static synchronized List<HistoryTrack> getPlaylistTracks(String playlistId, int maxTracks) {
+        Map<String, String> headers = accountHeaders;
+        if (headers == null || playlistId.isEmpty() || maxTracks <= 0 || !isAnyFeatureEnabled()) {
+            return List.of();
+        }
+        try {
+            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", "VL" + stripVl(playlistId)));
+            List<JSONObject> shelves = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicPlaylistShelfRenderer", shelves);
+            if (shelves.isEmpty()) WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
+
+            List<HistoryTrack> out = new ArrayList<>();
+            for (JSONObject shelf : shelves) {
+                out.addAll(parseShelfTracks(shelf, "Playlist", maxTracks - out.size()));
+                if (out.size() >= maxTracks) break;
+            }
+            return out;
+        } catch (Exception ex) {
+            RequestErrors.log("AccountHistoryClient.getPlaylistTracks", ex);
+            return List.of();
+        }
     }
 
     public static synchronized List<HistorySection> getHistorySections(boolean forceRefresh) {
@@ -360,6 +467,10 @@ public final class AccountHistoryClient {
         if (lower.contains("this week")) return "this_week";
         if (lower.contains("last week")) return "last_week";
         return "older";
+    }
+
+    private static String stripVl(String id) {
+        return id.startsWith("VL") ? id.substring(2) : id;
     }
 
     private static JSONObject createBody() throws JSONException {
