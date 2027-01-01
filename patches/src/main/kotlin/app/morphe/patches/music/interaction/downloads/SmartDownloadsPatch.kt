@@ -42,6 +42,8 @@ private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsPatch;"
 private const val SYNC_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/sync/SmartSyncManager;"
+private const val ACCOUNT_HISTORY_CLASS =
+    "Lapp/morphe/extension/music/shared/AccountHistoryClient;"
 private const val MENU_ITEM_CLASS =
     "Lapp/morphe/extension/music/patches/smartdownloads/SmartDownloadsMenuItem;"
 private const val TOOLBAR_BUTTON_CLASS =
@@ -67,6 +69,8 @@ private val smartDownloadsResourcePatch = patch {
                     ListPreference("morphe_music_smart_downloads_play_threshold"),
                     SwitchPreference("morphe_music_smart_downloads_wifi_only", summary = true),
                     SwitchPreference("morphe_music_smart_downloads_like_boost", summary = true),
+                    SwitchPreference("morphe_music_smart_downloads_liked_sync", summary = true),
+                    seekBarPreference("morphe_music_smart_downloads_liked_limit", selectable = true),
                     SwitchPreference("morphe_music_smart_downloads_battery_guard", summary = true),
                     SwitchPreference("morphe_music_smart_downloads_recommendations", summary = true),
                     SwitchPreference("morphe_music_smart_downloads_toolbar_button", summary = true),
@@ -119,8 +123,6 @@ val smartDownloadsPatch = patch(
     dependsOn(
         smartDownloadsResourcePatch,
         downloadsPatch,
-        // The resolver of the offline video endpoint is created with the first offline command,
-        // so the first download is resolved by the command resolver of the app.
         commandResolverHookPatch,
         sharedExtensionPatch,
         settingsPatch,
@@ -136,13 +138,9 @@ val smartDownloadsPatch = patch(
     execute {
         setExtensionIsPatchIncluded(EXTENSION_CLASS)
 
-        // Counts the plays of the songs.
         musicVideoTimeHook(EXTENSION_CLASS, "onVideoTimeUpdate")
-
-        // Title, artist and cover of the playing song.
         addSetMetadataHook("$EXTENSION_CLASS->onSetMetadata(Landroid/media/MediaMetadata;)V")
 
-        // Like, dislike and remove like button clicks.
         val endpointServiceNameField = EndpointServiceNameFingerprint
             .instructionMatches.last().fieldReference
         val videoIdField = RequestParameterCheckFingerprint
@@ -162,7 +160,6 @@ val smartDownloadsPatch = patch(
             )
         }
 
-        // Removes downloads without the confirmation the offline video endpoint asks for.
         MusicRemoveOfflineTrackFingerprint.let {
             it.classDef.addPatchInterface(TRACK_REMOVER, "patch_removeTrack", it.method)
         }
@@ -174,13 +171,12 @@ val smartDownloadsPatch = patch(
             )
         }
 
-        // The account the cloud backup is made for.
+        // The account the cloud backup and liked history sync are made for.
         hookBuildRequest("$SYNC_CLASS->setRequestHeaders")
+        hookBuildRequest("$ACCOUNT_HISTORY_CLASS->setRequestHeaders")
 
-        // Pin item of the song menus.
         addMenuBottomSheetItems(MENU_ITEM_CLASS, "SmartDownloads")
 
-        // Top app bar launcher icon (positioned to the left of the notification icon).
         addToolbarButton(
             "morphe_smart_downloads_menu_item",
             "morphe_music_smart_downloads_dashboard_title",
