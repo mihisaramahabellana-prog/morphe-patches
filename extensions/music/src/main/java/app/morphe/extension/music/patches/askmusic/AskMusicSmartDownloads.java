@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import app.morphe.extension.music.patches.askmusic.AskMusicData.Playlist;
 import app.morphe.extension.music.patches.askmusic.AskMusicData.Track;
 import app.morphe.extension.music.patches.smartdownloads.SmartDownloadTrack;
 import app.morphe.extension.music.patches.smartdownloads.SmartDownloadWorker;
@@ -29,14 +30,12 @@ import app.morphe.extension.music.patches.smartdownloads.SmartDownloadsPatch;
 import app.morphe.extension.music.patches.smartdownloads.SmartRecommendationEngine;
 import app.morphe.extension.music.patches.smartdownloads.SmartTasteProfile;
 import app.morphe.extension.music.settings.Settings;
+import app.morphe.extension.music.shared.AccountHistoryClient;
 import app.morphe.extension.music.shared.metadata.MetadataRules;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.OfflineVideoExporter;
 
-/**
- * Lets the AI of Ask Music answer questions about Smart downloads, and control it.
- */
 final class AskMusicSmartDownloads {
 
     private static final int MAX_DOWNLOADED_SONGS = 20;
@@ -48,10 +47,12 @@ final class AskMusicSmartDownloads {
     private static final String ACTION_RESUME = "resume";
 
     private static final String PROMPT = """
-            Also add "smartDownloads": {"action": "none", "videoId": ""} to JSON. \
-            action: "download" (one song), "download_all" (all songs of tracks), "pin", "unpin", or "pause" \
-            only when user asks, else "none". videoId is empty for the only song of tracks, or Playing now \
-            if tracks is empty; for any other song use its exact ID without brackets. Never remove downloads. \
+            Also add "smartDownloads": {"action": "none", "videoId": "", "playlistId": ""} to JSON. \
+            action: "download" (one song), "download_all" (save and download the generated playlist as a grouped playlist), \
+            "download_playlist" (download an existing library playlist using its exact playlistId), \
+            "pin", "unpin", or "pause" only when user asks, else "none". \
+            videoId is empty for the only song of tracks, or Playing now if tracks is empty; for any other song use its exact ID without brackets. \
+            Never remove downloads. \
             Downloaded songs come from play threshold (65%+ plays >= threshold), like boost (liked with fewer \
             plays), pin, or recommendations/Ask Music (recommended). Never guess from Playing now.
             """;
@@ -140,7 +141,7 @@ final class AskMusicSmartDownloads {
 
         List<String> matching = new ArrayList<>();
         for (SmartDownloadTrack t : findMatching(tracks, searchedTexts)) {
-            matching.add(t.displayName() + getTag(t.videoId) + " [" + t.videoId + ']');
+            matching.add(t.displayName() + getTag(t.videoId()) + " [" + t.videoId() + ']');
         }
         append(p, "Known songs matching message", matching, MAX_MATCHING_SONGS);
         return p.toString();
@@ -192,26 +193,53 @@ final class AskMusicSmartDownloads {
 
     static void apply(@Nullable JSONObject json, List<Track> tracks, boolean hasPickedSongs,
                       @Nullable Track playing, Map<String, Track> songs) {
-        if (json == null || !SmartDownloadsPatch.isPatchIncluded()) return;
-        String action = json.optString("action").trim();
-        if (!isTurnedOn() && !ACTION_RESUME.equals(action)) return;
+        apply(json, new Playlist("Ask Music Playlist", "", tracks), hasPickedSongs, playing, songs);
+    }
 
+    /**
+     * @return True if a grouped playlist save/download was already started (so caller skips duplicate save).
+     */
+    static boolean apply(@Nullable JSONObject json, Playlist playlist, boolean hasPickedSongs,
+                         @Nullable Track playing, Map<String, Track> songs) {
+        if (json == null || !SmartDownloadsPatch.isPatchIncluded()) return false;
+        String action = json.optString("action").trim();
+        if (!isTurnedOn() && !ACTION_RESUME.equals(action)) return false;
+
+        List<Track> tracks = playlist.tracks();
         SmartDownloadsManager manager = SmartDownloadsManager.getInstance();
         switch (action) {
             case "pause" -> { manager.setEnabled(false); Utils.showToastShort(str("morphe_music_smart_downloads_toast_turned_off")); }
             case ACTION_RESUME -> { manager.setEnabled(true); Utils.showToastShort(str("morphe_music_smart_downloads_toast_turned_on")); }
-            case "download_all" -> Utils.runOnBackgroundThread(() -> downloadAll(manager, tracks));
+            case "download_playlist" -> {
+                String pid = json.optString("playlistId").trim();
+                if (!pid.isEmpty() && SmartDownloadsPatch.savePlaylist(pid)) {
+                    Utils.showToastShort(str("morphe_music_ask_music_syncing"));
+                    return true;
+                }
+            }
+            case "download_all" -> {
+                boolean canSavePlaylist = AccountHistoryClient.isAuthenticated()
+                        || !Settings.ASK_MUSIC_YOUTUBE_TOKEN.get().trim().isEmpty();
+                if (tracks.size() > 1 && canSavePlaylist) {
+                    Playlist safe = playlist.title().trim().isEmpty()
+                            ? new Playlist("Ask Music Playlist", playlist.description(), tracks)
+                            : playlist;
+                    AskMusicPlaylists.syncToYouTube(safe, true);
+                    return true;
+                }
+                Utils.runOnBackgroundThread(() -> downloadAll(manager, tracks));
+            }
             case "download" -> {
                 Track track = findTarget(json, tracks, hasPickedSongs, playing, songs);
                 String id = track == null ? null : AskMusicPlaylists.videoId(track);
-                if (id == null) { Utils.showToastLong(str("morphe_music_ask_music_not_found")); return; }
+                if (id == null) { Utils.showToastLong(str("morphe_music_ask_music_not_found")); return false; }
                 manager.requestDownload(id, track.title(), track.artist(), !track.equals(playing));
                 Utils.showToastShort(str("morphe_music_smart_downloads_toast_queued_critical"));
             }
             case "pin", "unpin" -> {
                 Track track = findTarget(json, tracks, hasPickedSongs, playing, songs);
                 String id = track == null ? null : AskMusicPlaylists.videoId(track);
-                if (id == null) { Utils.showToastLong(str("morphe_music_ask_music_not_found")); return; }
+                if (id == null) { Utils.showToastLong(str("morphe_music_ask_music_not_found")); return false; }
                 boolean pin = "pin".equals(action);
                 if (manager.isPinned(id) != pin) manager.togglePin(id, track.title(), track.artist());
                 Utils.showToastShort(str(pin ? "morphe_music_smart_downloads_toast_pinned" : "morphe_music_smart_downloads_toast_unpinned"));
@@ -219,6 +247,7 @@ final class AskMusicSmartDownloads {
             case "", "none" -> {}
             default -> Logger.printDebug(() -> "Unknown action: " + action);
         }
+        return false;
     }
 
     private static void downloadAll(SmartDownloadsManager manager, List<Track> tracks) {
