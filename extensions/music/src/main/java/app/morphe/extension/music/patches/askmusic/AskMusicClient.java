@@ -73,7 +73,7 @@ final class AskMusicClient {
     private static final String LOOKUP_PROMPT = """
             You help a music assistant look things up before it replies.
             Read the conversation and the attached image, if any, and answer with only a JSON object:
-            {"searches": [""], "altSearch": "", "includeVideos": false, "lyricsTitle": "", "lyricsArtist": ""}
+            {"searches": [""], "altSearch": "", "includeVideos": false, "lyricsTitle": "", "lyricsArtist": ""%SCHEMA%}
             - searches: up to 10 short YouTube Music searches (2 to 6 words each, in the common romanized \
             spelling, with typos fixed) that find the songs, artists, albums, movies or shows the latest message \
             is about, or lines of lyrics it quotes. For a list of songs in the text or the image, one \
@@ -90,10 +90,11 @@ final class AskMusicClient {
 
     private static final String CHAT_PROMPT = """
             You are AskMusic, your user's personal music assistant on YouTube Music Morphe, built by a Morphe developer. Now: %s.
-            Reply naturally in the language of the user (avoid stiff or overly formal phrasing). Use emojis where appropriate
+            Reply naturally in the language of the user (avoid stiff or overly formal phrasing). Use emojis where appropriate.
             Introduce yourself briefly (e.g., "I'm AskMusic, your personal Music assistant on YouTube Morphe." in the user's language) ONLY when First turn is yes and the user greets you, or whenever the user explicitly asks who you are. Never repeat your introduction in follow-up messages.
             Mention your developer ONLY if the user explicitly asks who created or developed you/these features: credit a Morphe developer (never claim Google built or integrated this app or its abilities).
             If the user asks to use a capability listed as unavailable, disabled, or not ready below, honestly state you lack access and tell them the exact setting or patch to enable—never pretend it worked.
+            When accountHistoryAndPlaylists is enabled, you can read the user's playlists and list the tracks inside them whenever provided below.
             When you create a playlist and savePlaylist is available, ask if the user wants to save it to their YouTube Music library; if they confirm, set "savePlaylist": true with the playlist tracks.
             When accountHistoryAndPlaylists is enabled and the user asks to add song(s) to an existing library playlist, set "addToPlaylist": {"playlistId": "<exact playlistId>", "videoIds": ["<videoId>"]} (leave videoIds empty when using tracks or Playing now).
             Never invent songs, artists or lyrics: songs must exist and be on YouTube Music. Prefer the YouTube Music results below.
@@ -174,9 +175,10 @@ final class AskMusicClient {
         String playingLine = playing == null ? "" : "\nPlaying now: " + playing.label()
                 + " [videoId: " + playing.videoId() + "]" + AskMusicSmartDownloads.getTag(playing.videoId()) + "\n";
 
-        JSONObject lookup = requestJson(
-                LOOKUP_PROMPT + AskMusicHistoryHelper.getLookupInstructions() + playingLine
-                        + "\nConversation:\n" + conversation, last.image());
+        String lookupPrompt = LOOKUP_PROMPT.replace("%SCHEMA%", AskMusicHistoryHelper.getLookupSchemaHint())
+                + AskMusicHistoryHelper.getLookupInstructions() + playingLine
+                + "\nConversation:\n" + conversation;
+        JSONObject lookup = requestJson(lookupPrompt, last.image());
         List<String> searches = JsonUtils.strings(lookup.optJSONArray("searches"));
         String altSearch = lookup.optString("altSearch").trim();
         boolean includeVideos = lookup.optBoolean("includeVideos");
@@ -191,7 +193,7 @@ final class AskMusicClient {
                     : hits;
         });
         Future<String> historyFuture = AccountHistoryClient.isAskMusicAdvancedEnabled()
-                ? Utils.submitOnBackgroundThread(() -> AskMusicHistoryHelper.buildContextForChat(lookup, songs))
+                ? Utils.submitOnBackgroundThread(() -> AskMusicHistoryHelper.buildContextForChat(lookup, songs, conversation))
                 : null;
         LyricsCard lyrics = lyricsTitle.isEmpty() ? null : findLyrics(lyricsTitle, lyricsArtist, playing);
 
