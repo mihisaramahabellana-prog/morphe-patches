@@ -20,6 +20,7 @@ import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -37,10 +38,6 @@ import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.requests.Route;
 import app.morphe.extension.shared.utils.JsonUtils;
 
-/**
- * Fetches authenticated YouTube Music history, liked songs, and playlists, and creates/edits playlists
- * when an opt-in feature is enabled. Keeps headers strictly in memory.
- */
 @SuppressWarnings("unused")
 public final class AccountHistoryClient {
 
@@ -442,8 +439,29 @@ public final class AccountHistoryClient {
             String vid = itemData.optString("videoId");
             if (!vid.isEmpty()) return vid;
         }
-        JSONObject watch = JsonUtils.findObject(row, "watchEndpoint");
-        return watch != null ? watch.optString("videoId") : "";
+        String found = findWatchVideoId(row);
+        return found != null ? found : "";
+    }
+
+    @Nullable
+    private static String findWatchVideoId(@Nullable Object node) {
+        if (node instanceof JSONObject obj) {
+            JSONObject watch = obj.optJSONObject("watchEndpoint");
+            if (watch != null) {
+                String vid = watch.optString("videoId");
+                if (!vid.isEmpty()) return vid;
+            }
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String res = findWatchVideoId(obj.opt(it.next()));
+                if (res != null) return res;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String res = findWatchVideoId(arr.opt(i));
+                if (res != null) return res;
+            }
+        }
+        return null;
     }
 
     private static String columnText(@Nullable JSONObject column) {
