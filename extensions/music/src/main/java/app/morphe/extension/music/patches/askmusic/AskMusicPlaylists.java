@@ -42,6 +42,7 @@ import java.util.function.Consumer;
 import app.morphe.extension.music.patches.askmusic.AskMusicData.Playlist;
 import app.morphe.extension.music.patches.askmusic.AskMusicData.Track;
 import app.morphe.extension.music.patches.musiclinks.MusicLinks;
+import app.morphe.extension.music.patches.smartdownloads.SmartDownloadsPatch;
 import app.morphe.extension.music.settings.Settings;
 import app.morphe.extension.music.shared.AccountHistoryClient;
 import app.morphe.extension.shared.Logger;
@@ -61,6 +62,7 @@ final class AskMusicPlaylists {
     private static final int MAX_RESULTS_TO_MATCH = 5;
     private static final int SEARCH_THREAD_KEEP_ALIVE_SECONDS = 10;
     private static final long MAX_SEARCH_NANOSECONDS = TimeUnit.SECONDS.toNanos(15);
+    private static final long OFFLINE_PROPAGATION_DELAY_MS = 1200;
 
     private static final ThreadPoolExecutor searchExecutor = new ThreadPoolExecutor(MAX_SEARCHES, MAX_SEARCHES,
             SEARCH_THREAD_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
@@ -297,6 +299,10 @@ final class AskMusicPlaylists {
     }
 
     static void syncToYouTube(Playlist playlist) {
+        syncToYouTube(playlist, false);
+    }
+
+    static void syncToYouTube(Playlist playlist, boolean downloadAsPlaylist) {
         String token = Settings.ASK_MUSIC_YOUTUBE_TOKEN.get().trim();
         if (token.isEmpty() && AccountHistoryClient.isAuthenticated()) {
             Utils.showToastShort(str("morphe_music_ask_music_syncing"));
@@ -307,9 +313,10 @@ final class AskMusicPlaylists {
                         String vid = videoId(track);
                         if (vid != null) ids.add(vid);
                     }
-                    AccountHistoryClient.createYouTubePlaylist(
+                    String playlistId = AccountHistoryClient.createYouTubePlaylist(
                             playlist.title(), playlist.description(),
                             Settings.ASK_MUSIC_YOUTUBE_PRIVACY.get(), ids);
+                    triggerPlaylistDownloadIfRequested(playlistId, downloadAsPlaylist);
                     Utils.showToastLong(str("morphe_music_ask_music_synced"));
                 } catch (Exception ex) {
                     Logger.printInfo(() -> "Could not sync playlist via InnerTube", ex);
@@ -345,12 +352,23 @@ final class AskMusicPlaylists {
                                             .put("kind", "youtube#video")
                                             .put("videoId", videoId))));
                 }
+                triggerPlaylistDownloadIfRequested(playlistId, downloadAsPlaylist);
                 Utils.showToastLong(str("morphe_music_ask_music_synced"));
             } catch (Exception ex) {
                 Logger.printInfo(() -> "Could not sync the playlist", ex);
                 Utils.showToastLong(str("morphe_music_ask_music_sync_failed", ex.getMessage()));
             }
         });
+    }
+
+    private static void triggerPlaylistDownloadIfRequested(String playlistId, boolean downloadAsPlaylist) {
+        if (!downloadAsPlaylist || !SmartDownloadsPatch.isPatchIncluded()) return;
+        try {
+            Thread.sleep(OFFLINE_PROPAGATION_DELAY_MS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        SmartDownloadsPatch.savePlaylist(playlistId);
     }
 
     private static JSONObject postYouTube(String token, String path, JSONObject body) throws Exception {
