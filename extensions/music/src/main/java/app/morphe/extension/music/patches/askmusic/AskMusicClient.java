@@ -244,8 +244,9 @@ final class AskMusicClient {
                 : reply.withTracks(tracks);
 
         reply = reply.withSoundCard(applySoundFx(json.optJSONObject("soundFx"), tracks, playing));
-        AskMusicSmartDownloads.apply(json.optJSONObject("smartDownloads"), tracks, hasPickedSongs, playing, songs);
-        if (json.optBoolean("savePlaylist") && !tracks.isEmpty()) {
+        boolean handledPlaylist = AskMusicSmartDownloads.apply(
+                json.optJSONObject("smartDownloads"), reply.playlist(), hasPickedSongs, playing, songs);
+        if (!handledPlaylist && json.optBoolean("savePlaylist") && !tracks.isEmpty()) {
             AskMusicPlaylists.syncToYouTube(reply.playlist());
         }
         AskMusicHistoryHelper.addToExistingPlaylist(json.optJSONObject("addToPlaylist"), tracks, playing);
