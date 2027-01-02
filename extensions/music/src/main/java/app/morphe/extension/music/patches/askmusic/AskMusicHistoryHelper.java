@@ -46,6 +46,10 @@ final class AskMusicHistoryHelper {
     private static final int MAX_SEARCH_MATCHES = 15;
     private static final int COMPACT_TAG_THRESHOLD = 20;
 
+    private static final Set<String> GENERIC_QUERIES = Set.of(
+            "song", "songs", "track", "tracks", "list", "history", "music", "today", "yesterday", "week", "month"
+    );
+
     private AskMusicHistoryHelper() {}
 
     static String getLookupSchemaHint() {
@@ -60,7 +64,7 @@ final class AskMusicHistoryHelper {
                 : String.join(", ", cachedKeys.stream().map(k -> '"' + k + '"').toList());
         return "- historySlices: ONLY the exact slice(s) the user asked for from ["
                 + available + ", \"liked\", \"weekly_habits\", \"playlists\"]; empty if none or searching a specific song.\n"
-                + "- historyQuery: specific song or artist keyword to deep-search across all history (including older months) and likes, or \"\".\n"
+                + "- historyQuery: specific song title or artist name to search across history and likes, or \"\". Never put generic words like \"songs\" or \"yesterday\".\n"
                 + "- playlistQuery: name of an existing user playlist to read its tracks when the user asks about it, or \"\".\n";
     }
 
@@ -73,13 +77,19 @@ final class AskMusicHistoryHelper {
 
         List<String> slices = JsonUtils.strings(lookup.optJSONArray("historySlices"));
         String query = lookup.optString("historyQuery").trim().toLowerCase(Locale.ROOT);
+        if (GENERIC_QUERIES.contains(query)) query = "";
         String playlistQuery = lookup.optString("playlistQuery").trim().toLowerCase(Locale.ROOT);
         String lastMsg = extractLastUserMessage(conversation);
 
         Set<String> wanted = new LinkedHashSet<>();
-        for (String s : slices) wanted.add(s.trim().toLowerCase(Locale.ROOT).replace(' ', '_'));
-        if (wanted.isEmpty() && query.isEmpty()) {
-            addStrictFallbackSlice(lastMsg, wanted);
+        String explicitSlice = detectExplicitTimeSlice(lastMsg);
+        if (explicitSlice != null) {
+            // Exact time request from the user always wins to prevent mixing Today/Yesterday/This week.
+            wanted.add(explicitSlice);
+            if (lastMsg.contains("liked") || lastMsg.contains("ලයික්")) wanted.add("liked");
+        } else {
+            for (String s : slices) wanted.add(s.trim().toLowerCase(Locale.ROOT).replace(' ', '_'));
+            if (wanted.isEmpty() && query.isEmpty()) addGenericFallback(lastMsg, wanted);
         }
 
         StringBuilder out = new StringBuilder();
@@ -111,11 +121,16 @@ final class AskMusicHistoryHelper {
             if (!habits.isEmpty()) out.append('\n').append(habits);
         }
 
+        boolean appendedHistory = false;
         for (HistorySection sec : sections) {
             if (matchesWantedSection(sec, wanted)) {
                 int max = isRecentWindow(sec.key()) ? MAX_DAILY_OR_WEEKLY_TRACKS : MAX_MONTH_TRACKS;
                 appendTracks(out, "History (" + sec.title() + ")", sec.tracks(), max, songs, false, false);
+                appendedHistory = true;
             }
+        }
+        if (needHistory && query.isEmpty() && !appendedHistory) {
+            out.append("\nHistory requested: no tracks found for ").append(wanted).append(".\n");
         }
 
         if (wanted.contains("liked")) {
@@ -131,7 +146,31 @@ final class AskMusicHistoryHelper {
             appendTracks(out, "History & likes matches for \"" + query + '"', matches, MAX_SEARCH_MATCHES, songs, false, true);
         }
 
+        if (needHistory || wanted.contains("liked")) {
+            out.append("\nSTRICT HISTORY RULE: For questions about what the user played on a specific day, week, month, or in their history/likes, ")
+                    .append("answer ONLY from the \"History (...)\" or \"Account liked songs\" lists directly above, in their exact order. ")
+                    .append("NEVER include or substitute songs from Smart downloads (Downloaded/Played/Only opened) or Memory.\n");
+        }
         return out.toString();
+    }
+
+    @Nullable
+    private static String detectExplicitTimeSlice(String lastMsg) {
+        if (lastMsg.contains("last week") || lastMsg.contains("ගිය සතිය")) return "last_week";
+        if (lastMsg.contains("this week") || lastMsg.contains("මේ සතිය") || lastMsg.contains("week") || lastMsg.contains("සතිය")) return "this_week";
+        if (lastMsg.contains("yesterday") || lastMsg.contains("ඊයේ")) return "yesterday";
+        if (lastMsg.contains("today") || lastMsg.contains("අද")) return "today";
+        if (lastMsg.contains("month") || lastMsg.contains("මාස")) return "month";
+        return null;
+    }
+
+    private static void addGenericFallback(String lastMsg, Set<String> wanted) {
+        if (lastMsg.contains("liked") || lastMsg.contains("ලයික්")) wanted.add("liked");
+        else if (lastMsg.contains("history") || lastMsg.contains("හිස්ට්‍රි")) {
+            wanted.add("today");
+            wanted.add("yesterday");
+            wanted.add("this_week");
+        }
     }
 
     private static boolean matchesWantedSection(HistorySection sec, Set<String> wanted) {
@@ -157,20 +196,6 @@ final class AskMusicHistoryHelper {
         String lower = conversation.toLowerCase(Locale.ROOT);
         int lastUser = lower.lastIndexOf("user:");
         return lastUser >= 0 ? lower.substring(lastUser) : lower;
-    }
-
-    private static void addStrictFallbackSlice(String lastMsg, Set<String> wanted) {
-        if (lastMsg.contains("last week") || lastMsg.contains("ගිය සතිය")) wanted.add("last_week");
-        else if (lastMsg.contains("this week") || lastMsg.contains("මේ සතිය") || lastMsg.contains("week") || lastMsg.contains("සතිය")) wanted.add("this_week");
-        else if (lastMsg.contains("yesterday") || lastMsg.contains("ඊයේ")) wanted.add("yesterday");
-        else if (lastMsg.contains("today") || lastMsg.contains("අද")) wanted.add("today");
-        else if (lastMsg.contains("liked") || lastMsg.contains("ලයික්")) wanted.add("liked");
-        else if (lastMsg.contains("month") || lastMsg.contains("මාස")) wanted.add("month");
-        else if (lastMsg.contains("history") || lastMsg.contains("හිස්ට්‍රි")) {
-            wanted.add("today");
-            wanted.add("yesterday");
-            wanted.add("this_week");
-        }
     }
 
     @Nullable
