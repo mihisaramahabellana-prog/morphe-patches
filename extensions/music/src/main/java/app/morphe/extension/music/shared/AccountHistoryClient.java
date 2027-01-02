@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 
 import app.morphe.extension.music.settings.Settings;
@@ -38,34 +39,22 @@ import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.requests.Route;
 import app.morphe.extension.shared.utils.JsonUtils;
 
-/**
- * Fetches authenticated YouTube Music history, liked songs, and playlists, and creates/edits playlists
- * when an opt-in feature is enabled. Keeps headers and caches strictly in memory.
- */
 @SuppressWarnings("unused")
 public final class AccountHistoryClient {
 
     public record HistoryTrack(String videoId, String title, String artist, String section) {
-        public String label() {
-            return artist.isEmpty() ? title : title + " - " + artist;
-        }
+        public String label() { return artist.isEmpty() ? title : title + " - " + artist; }
     }
 
-    public record HistorySection(String key, String title, List<HistoryTrack> tracks) {
-    }
+    public record HistorySection(String key, String title, List<HistoryTrack> tracks) {}
 
-    public record UserPlaylist(String playlistId, String title, String subtitle) {
-    }
+    public record UserPlaylist(String playlistId, String title, String subtitle) {}
 
     private static final String YT_API_URL = "https://youtubei.googleapis.com/youtubei/v1/";
-    private static final Route.CompiledRoute BROWSE =
-            new Route(Route.Method.POST, "browse?prettyPrint=false").compile();
-    private static final Route.CompiledRoute CREATE_PLAYLIST =
-            new Route(Route.Method.POST, "playlist/create?prettyPrint=false").compile();
-    private static final Route.CompiledRoute EDIT_PLAYLIST =
-            new Route(Route.Method.POST, "browse/edit_playlist?prettyPrint=false").compile();
-    private static final Route.CompiledRoute NEXT =
-            new Route(Route.Method.POST, "next?prettyPrint=false").compile();
+    private static final Route.CompiledRoute BROWSE = new Route(Route.Method.POST, "browse?prettyPrint=false").compile();
+    private static final Route.CompiledRoute CREATE_PLAYLIST = new Route(Route.Method.POST, "playlist/create?prettyPrint=false").compile();
+    private static final Route.CompiledRoute EDIT_PLAYLIST = new Route(Route.Method.POST, "browse/edit_playlist?prettyPrint=false").compile();
+    private static final Route.CompiledRoute NEXT = new Route(Route.Method.POST, "next?prettyPrint=false").compile();
 
     private static final String CLIENT_NAME = "ANDROID_MUSIC";
     private static final int CLIENT_ID = 21;
@@ -181,22 +170,16 @@ public final class AccountHistoryClient {
         playlistsFetchedAtMs = 0L;
     }
 
-    public static synchronized void invalidateLikedCache() {
-        likedFetchedAtMs = 0L;
-    }
+    public static synchronized void invalidateLikedCache() { likedFetchedAtMs = 0L; }
 
     public static synchronized void removeLikedTrack(String videoId) {
         if (videoId == null || videoId.isEmpty() || cachedLiked.isEmpty()) return;
         List<HistoryTrack> updated = new ArrayList<>(cachedLiked.size());
-        for (HistoryTrack t : cachedLiked) {
-            if (!t.videoId().equals(videoId)) updated.add(t);
-        }
+        for (HistoryTrack t : cachedLiked) if (!t.videoId().equals(videoId)) updated.add(t);
         cachedLiked = List.copyOf(updated);
     }
 
-    public static boolean isAuthenticated() {
-        return accountHeaders != null;
-    }
+    public static boolean isAuthenticated() { return accountHeaders != null; }
 
     public static List<String> getCachedHistorySectionKeys() {
         List<String> keys = new ArrayList<>(cachedHistory.size());
@@ -307,8 +290,7 @@ public final class AccountHistoryClient {
     private static void collectAnyPlaylists(@Nullable Object node, Map<String, UserPlaylist> out, int limit) {
         if (out.size() >= limit) return;
         if (node instanceof JSONObject obj) {
-            boolean isContainer = obj.has("contents") || obj.has("items") || obj.has("tabs");
-            if (!isContainer && obj.has("title")) {
+            if (!obj.has("contents") && !obj.has("items") && !obj.has("tabs") && obj.has("title")) {
                 addPlaylistItem(obj, getText(obj.opt("title")).trim(), getText(obj.opt("subtitle")).trim(), out);
             }
             for (Iterator<String> it = obj.keys(); it.hasNext() && out.size() < limit; ) {
@@ -316,9 +298,7 @@ public final class AccountHistoryClient {
                 if (!"menu".equals(key)) collectAnyPlaylists(obj.opt(key), out, limit);
             }
         } else if (node instanceof JSONArray arr) {
-            for (int i = 0; i < arr.length() && out.size() < limit; i++) {
-                collectAnyPlaylists(arr.opt(i), out, limit);
-            }
+            for (int i = 0; i < arr.length() && out.size() < limit; i++) collectAnyPlaylists(arr.opt(i), out, limit);
         }
     }
 
@@ -398,23 +378,15 @@ public final class AccountHistoryClient {
         }
     }
 
-    /**
-     * Searches cached history first; if fewer than {@code maxMatches} are found, scans older
-     * continuation pages up to {@link #MAX_DEEP_SEARCH_PAGES} within a 7-second deadline.
-     */
     public static synchronized List<HistoryTrack> searchHistoryDeep(String queryLower, int maxMatches) {
         List<HistorySection> sections = getHistorySections(false);
         List<HistoryTrack> matches = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
-        for (HistorySection sec : sections) {
-            collectMatches(sec.tracks(), queryLower, maxMatches, seen, matches);
-        }
+        for (HistorySection sec : sections) collectMatches(sec.tracks(), queryLower, maxMatches, seen, matches);
 
         Map<String, String> headers = accountHeaders;
         String token = historyContinuation;
-        if (matches.size() >= maxMatches || headers == null || token == null || !isAnyFeatureEnabled()) {
-            return matches;
-        }
+        if (matches.size() >= maxMatches || headers == null || token == null || !isAnyFeatureEnabled()) return matches;
 
         Map<String, String> titlesByKey = new LinkedHashMap<>();
         Map<String, List<HistoryTrack>> tracksByKey = new LinkedHashMap<>();
@@ -429,23 +401,19 @@ public final class AccountHistoryClient {
 
         long deadline = System.nanoTime() + DEEP_SEARCH_TIMEOUT_NANOS;
         String ver = historyClientVersion;
-        String lastKey = historyLastKey;
-        String lastTitle = historyLastTitle;
+        String[] cursor = {historyLastKey, historyLastTitle};
         try {
             for (int page = 0; page < MAX_DEEP_SEARCH_PAGES && token != null && matches.size() < maxMatches; page++) {
                 if (System.nanoTime() >= deadline) break;
                 JSONObject resp = post(headers, BROWSE, createBody(ver, "en").put("continuation", token), ver);
                 List<HistoryTrack> pageTracks = new ArrayList<>();
-                String[] cursor = {lastKey, lastTitle};
                 parseHistoryPage(resp, cursor, titlesByKey, tracksByKey, seenByKey, pageTracks);
-                lastKey = cursor[0];
-                lastTitle = cursor[1];
                 collectMatches(pageTracks, queryLower, maxMatches, seen, matches);
                 token = nextContinuationToken(resp);
             }
             historyContinuation = token;
-            historyLastKey = lastKey;
-            historyLastTitle = lastTitle;
+            historyLastKey = cursor[0];
+            historyLastTitle = cursor[1];
             cachedHistory = buildSectionList(titlesByKey, tracksByKey);
             historyFetchedAtMs = SystemClock.elapsedRealtime();
         } catch (Exception ex) {
@@ -525,9 +493,7 @@ public final class AccountHistoryClient {
         titlesByKey.putIfAbsent(key, title);
         List<HistoryTrack> list = tracksByKey.computeIfAbsent(key, k -> new ArrayList<>());
         Set<String> seen = seenByKey.computeIfAbsent(key, k -> new LinkedHashSet<>());
-        for (HistoryTrack t : items) {
-            if (seen.add(t.videoId())) list.add(t);
-        }
+        for (HistoryTrack t : items) if (seen.add(t.videoId())) list.add(t);
     }
 
     private static void collectMatches(List<HistoryTrack> source, String queryLower, int max,
@@ -773,10 +739,14 @@ public final class AccountHistoryClient {
     }
 
     private static JSONObject createBody(String clientVersion, @Nullable String hlOverride) throws JSONException {
-        return new JSONObject().put("context", new JSONObject().put("client", new JSONObject()
+        JSONObject client = new JSONObject()
                 .put("clientName", CLIENT_NAME)
                 .put("clientVersion", clientVersion)
-                .put("hl", hlOverride != null ? hlOverride : Requester.getAppLocale().getLanguage())));
+                .put("hl", hlOverride != null ? hlOverride : Requester.getAppLocale().getLanguage())
+                .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000);
+        String country = Requester.getAppLocale().getCountry();
+        if (!country.isEmpty()) client.put("gl", country);
+        return new JSONObject().put("context", new JSONObject().put("client", client));
     }
 
     private static JSONObject post(Map<String, String> headers, Route.CompiledRoute route,
