@@ -222,9 +222,12 @@ public final class AccountHistoryClient {
             "song", "video", "episode", "podcast", "single", "track", "live"
     );
     private static final Set<String> SKIP_HISTORY_KEYS = Set.of(
-            "header", "continuation", "continuations", "trackingParams", "responseContext",
+            "continuation", "continuations", "trackingParams", "responseContext",
             "topbar", "microformat", "frameworkUpdates", "menu", "navigationEndpoint",
-            "serviceTrackingParams", "musicCarouselShelfRenderer"
+            "serviceTrackingParams"
+    );
+    private static final Set<String> SKIP_DIAG_KEYS = Set.of(
+            "responseContext", "trackingParams", "serviceTrackingParams", "menu", "icon", "thumbnail"
     );
     private static final Pattern MONTH_YEAR_KEY = Pattern.compile(
             "^(january|february|march|april|may|june|july|august|september|october|november|december)_20\\d\\d$");
@@ -773,13 +776,18 @@ public final class AccountHistoryClient {
             }
 
             HistorySnapshot fetched = fetchHistorySafely(session, CLASSIC_CLIENT_VERSION, now);
+            String firstDebug = lastHistoryDebug;
             String appVer = resolveAppVersion();
             if ((fetched == null || fetched.sections().isEmpty())
                     && !CLASSIC_CLIENT_VERSION.equals(appVer)
                     && isSessionActive(session.generation())) {
                 HistorySnapshot fallback = fetchHistorySafely(session, appVer, now);
-                if (fallback != null && (!fallback.sections().isEmpty() || fetched == null)) {
+                String fallbackDebug = lastHistoryDebug;
+                if (fallback != null && !fallback.sections().isEmpty()) {
                     fetched = fallback;
+                } else {
+                    lastHistoryDebug = firstDebug + " | " + fallbackDebug;
+                    if (fetched == null) fetched = fallback;
                 }
             }
 
@@ -970,10 +978,12 @@ public final class AccountHistoryClient {
         Set<String> seenTokens = new HashSet<>();
         String token = null;
         int pages = 0;
+        JSONObject firstResp = null;
 
         JSONObject body = createBody(ver, "en").put("browseId", HISTORY_BROWSE_ID);
         for (int page = 0; page < MAX_HISTORY_PAGES; page++) {
             JSONObject resp = post(session, BROWSE, body, ver);
+            if (firstResp == null) firstResp = resp;
             pages++;
             walkHistoryPage(resp, acc, null);
             String nextToken = extractContinuationToken(resp, true, HISTORY_CONTINUATION_CONTAINERS);
@@ -986,15 +996,107 @@ public final class AccountHistoryClient {
         }
 
         HistorySnapshot snap = acc.toSnapshot(session.generation(), now, token, ver);
-        lastHistoryDebug = "ver=" + ver + ",pages=" + pages + ",sec=" + snap.sections().size()
-                + ",cont=" + (token != null);
+        if (snap.sections().isEmpty() && firstResp != null) {
+            lastHistoryDebug = summarizeEmptyHistoryResponse(ver, pages, session.headers(), firstResp);
+        } else {
+            StringBuilder keys = new StringBuilder();
+            for (HistorySection sec : snap.sections()) {
+                if (keys.length() > 0) keys.append(',');
+                keys.append(sec.key()).append(':').append(sec.tracks().size());
+            }
+            lastHistoryDebug = "ver=" + ver + ",pages=" + pages + ",sec=" + snap.sections().size()
+                    + ",keys=[" + keys + "],cont=" + (token != null);
+        }
         return snap;
+    }
+
+    private static String summarizeEmptyHistoryResponse(String ver, int pages,
+                                                        @Nullable Map<String, String> headers,
+                                                        JSONObject resp) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("ver=").append(ver).append(",pages=").append(pages).append(",sec=0");
+        sb.append(",loggedIn=").append(extractLoggedInFlag(resp));
+
+        if (headers != null && !headers.isEmpty()) {
+            sb.append(",hdrs=").append(headers.keySet());
+        }
+
+        List<String> topKeys = new ArrayList<>();
+        for (Iterator<String> it = resp.keys(); it.hasNext() && topKeys.size() < 8; ) {
+            topKeys.add(it.next());
+        }
+        sb.append(",top=").append(topKeys);
+
+        Map<String, Integer> rendererCounts = new HashMap<>();
+        collectRendererCounts(resp, rendererCounts);
+        if (!rendererCounts.isEmpty()) {
+            List<Map.Entry<String, Integer>> sorted = new ArrayList<>(rendererCounts.entrySet());
+            sorted.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+            sb.append(",rend=[");
+            for (int i = 0; i < Math.min(8, sorted.size()); i++) {
+                if (i > 0) sb.append(',');
+                sb.append(sorted.get(i).getKey()).append(':').append(sorted.get(i).getValue());
+            }
+            sb.append(']');
+        }
+
+        String msg = extractMessageText(resp);
+        if (!msg.isEmpty()) {
+            sb.append(",msg=\"").append(msg).append('"');
+        }
+        return sb.toString();
+    }
+
+    private static String extractLoggedInFlag(JSONObject resp) {
+        JSONObject ctx = resp.optJSONObject("responseContext");
+        JSONArray tracking = ctx == null ? null : ctx.optJSONArray("serviceTrackingParams");
+        if (tracking == null) return "?";
+        for (int i = 0; i < tracking.length(); i++) {
+            JSONObject entry = tracking.optJSONObject(i);
+            JSONArray params = entry == null ? null : entry.optJSONArray("params");
+            if (params == null) continue;
+            for (int j = 0; j < params.length(); j++) {
+                JSONObject p = params.optJSONObject(j);
+                if (p != null && "logged_in".equals(p.optString("key"))) {
+                    return p.optString("value", "?");
+                }
+            }
+        }
+        return "?";
+    }
+
+    private static void collectRendererCounts(@Nullable Object node, Map<String, Integer> counts) {
+        if (node instanceof JSONObject obj) {
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String k = it.next();
+                if (SKIP_DIAG_KEYS.contains(k)) continue;
+                if (k.endsWith("Renderer") || k.endsWith("Continuation")) {
+                    counts.merge(k, 1, Integer::sum);
+                }
+                collectRendererCounts(obj.opt(k), counts);
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                collectRendererCounts(arr.opt(i), counts);
+            }
+        }
+    }
+
+    private static String extractMessageText(JSONObject resp) {
+        List<JSONObject> msgs = new ArrayList<>();
+        WebRequests.collectRenderers(resp, "messageRenderer", msgs);
+        if (msgs.isEmpty()) return "";
+        JSONObject m = msgs.get(0);
+        String text = getText(m.opt("text")).trim();
+        if (text.isEmpty()) text = getText(m.opt("subtext")).trim();
+        text = text.replace('\n', ' ').replace('"', '\'');
+        return text.length() > 60 ? text.substring(0, 60) : text;
     }
 
     private static void walkHistoryPage(JSONObject resp, HistoryAccumulator acc,
                                         @Nullable List<HistoryTrack> pageOut) {
         String[] cursor = {acc.lastKey, acc.lastTitle};
-        walkHistoryNodes(resp, cursor, null, acc, pageOut);
+        walkHistoryNodes(resp, cursor, null, acc, pageOut, true);
         acc.lastKey = cursor[0];
         acc.lastTitle = cursor[1];
     }
@@ -1003,46 +1105,60 @@ public final class AccountHistoryClient {
                                          String[] cursor,
                                          @Nullable String scopedHeaderTitle,
                                          HistoryAccumulator acc,
-                                         @Nullable List<HistoryTrack> pageOut) {
+                                         @Nullable List<HistoryTrack> pageOut,
+                                         boolean isRoot) {
         if (node instanceof JSONObject obj) {
-            JSONObject shelf = obj.optJSONObject("musicShelfRenderer");
-            if (shelf != null) {
-                String title = extractShelfTitle(shelf);
-                if (title.isEmpty() && scopedHeaderTitle != null) title = scopedHeaderTitle;
-                if (title.isEmpty()) title = cursor[1];
-                String key = normalizeSectionKey(title);
-                cursor[0] = key;
-                cursor[1] = title;
-                parseShelfTracksIntoHistory(shelf, key, title, acc, pageOut);
-                return;
+            for (String shelfKey : new String[]{
+                    "musicShelfRenderer", "musicShelfContinuation",
+                    "musicPlaylistShelfRenderer", "musicPlaylistShelfContinuation",
+                    "musicCarouselShelfRenderer"
+            }) {
+                JSONObject shelf = obj.optJSONObject(shelfKey);
+                if (shelf != null) {
+                    String title = extractShelfTitle(shelf);
+                    if (title.isEmpty() && scopedHeaderTitle != null) title = scopedHeaderTitle;
+                    if (title.isEmpty()) title = cursor[1];
+                    String key = normalizeSectionKey(title);
+                    cursor[0] = key;
+                    cursor[1] = title;
+                    parseShelfItemsIntoHistory(shelf.optJSONArray("contents"), key, title, acc, pageOut);
+                    return;
+                }
             }
-            JSONObject contShelf = obj.optJSONObject("musicShelfContinuation");
-            if (contShelf != null) {
-                String title = extractShelfTitle(contShelf);
+            JSONObject grid = obj.optJSONObject("gridRenderer");
+            if (grid != null) {
+                String title = extractShelfTitle(grid);
                 if (title.isEmpty() && scopedHeaderTitle != null) title = scopedHeaderTitle;
                 if (title.isEmpty()) title = cursor[1];
                 String key = normalizeSectionKey(title);
                 cursor[0] = key;
                 cursor[1] = title;
-                parseShelfTracksIntoHistory(contShelf, key, title, acc, pageOut);
+                parseShelfItemsIntoHistory(grid.optJSONArray("items"), key, title, acc, pageOut);
                 return;
             }
             JSONObject itemSection = obj.optJSONObject("itemSectionRenderer");
             if (itemSection != null) {
-                String localTitle = extractScopedHeaderTitle(itemSection.optJSONObject("header"));
+                String localTitle = extractScopedHeaderTitle(itemSection.opt("header"));
                 walkHistoryNodes(itemSection.opt("contents"), cursor,
-                        localTitle.isEmpty() ? scopedHeaderTitle : localTitle, acc, pageOut);
+                        localTitle.isEmpty() ? scopedHeaderTitle : localTitle, acc, pageOut, false);
                 return;
+            }
+
+            String nextScopedTitle = scopedHeaderTitle;
+            if (!isRoot && obj.has("header")) {
+                String localTitle = extractScopedHeaderTitle(obj.opt("header"));
+                if (!localTitle.isEmpty()) {
+                    nextScopedTitle = localTitle;
+                }
             }
             for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
                 String k = it.next();
-                if (!SKIP_HISTORY_KEYS.contains(k)) {
-                    walkHistoryNodes(obj.opt(k), cursor, scopedHeaderTitle, acc, pageOut);
-                }
+                if ("header".equals(k) || SKIP_HISTORY_KEYS.contains(k)) continue;
+                walkHistoryNodes(obj.opt(k), cursor, nextScopedTitle, acc, pageOut, false);
             }
         } else if (node instanceof JSONArray arr) {
             for (int i = 0; i < arr.length(); i++) {
-                walkHistoryNodes(arr.opt(i), cursor, scopedHeaderTitle, acc, pageOut);
+                walkHistoryNodes(arr.opt(i), cursor, scopedHeaderTitle, acc, pageOut, false);
             }
         }
     }
@@ -1050,34 +1166,41 @@ public final class AccountHistoryClient {
     private static String extractShelfTitle(JSONObject shelf) {
         String title = getText(shelf.opt("title")).trim();
         if (!title.isEmpty() && !isGenericHistoryHeader(title)) return title;
-        String headerTitle = extractScopedHeaderTitle(shelf.optJSONObject("header"));
-        return isGenericHistoryHeader(headerTitle) ? "" : headerTitle;
+        return extractScopedHeaderTitle(shelf.opt("header"));
     }
 
-    private static String extractScopedHeaderTitle(@Nullable JSONObject header) {
+    private static String extractScopedHeaderTitle(@Nullable Object header) {
         if (header == null) return "";
-        String direct = getText(header.opt("title")).trim();
-        if (!direct.isEmpty() && !isGenericHistoryHeader(direct)) return direct;
+        String t = findTextForKey(header, "title");
+        return (t != null && !isGenericHistoryHeader(t)) ? t : "";
+    }
 
-        for (String rendererKey : new String[]{
-                "musicShelfHeaderRenderer", "itemSectionHeaderRenderer", "sectionHeaderRenderer"
-        }) {
-            JSONObject r = header.optJSONObject(rendererKey);
-            if (r != null) {
-                String t = getText(r.opt("title")).trim();
-                if (!t.isEmpty() && !isGenericHistoryHeader(t)) return t;
+    @Nullable
+    private static String findTextForKey(@Nullable Object node, String targetKey) {
+        if (node instanceof JSONObject obj) {
+            if (obj.has(targetKey)) {
+                String txt = getText(obj.opt(targetKey)).trim();
+                if (!txt.isEmpty()) return txt;
+            }
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String found = findTextForKey(obj.opt(it.next()), targetKey);
+                if (found != null) return found;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = findTextForKey(arr.opt(i), targetKey);
+                if (found != null) return found;
             }
         }
-        return "";
+        return null;
     }
 
     private static boolean isGenericHistoryHeader(String title) {
         return title.isEmpty() || GENERIC_HISTORY_HEADERS.contains(title.toLowerCase(Locale.ROOT).trim());
     }
 
-    private static void parseShelfTracksIntoHistory(JSONObject shelf, String sectionKey, String sectionTitle,
-                                                    HistoryAccumulator acc, @Nullable List<HistoryTrack> pageOut) {
-        JSONArray contents = shelf.optJSONArray("contents");
+    private static void parseShelfItemsIntoHistory(@Nullable JSONArray contents, String sectionKey, String sectionTitle,
+                                                   HistoryAccumulator acc, @Nullable List<HistoryTrack> pageOut) {
         if (contents == null) return;
         for (int i = 0; i < contents.length(); i++) {
             JSONObject item = contents.optJSONObject(i);
