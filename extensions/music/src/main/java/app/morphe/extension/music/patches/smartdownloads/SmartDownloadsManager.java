@@ -75,12 +75,9 @@ public final class SmartDownloadsManager {
     private volatile String metadataVideoId = "";
     private volatile String metadataTitle = "";
     private volatile String metadataArtist = "";
-    @Nullable
-    private volatile Bitmap metadataThumbnail;
-    @Nullable
-    private Bitmap metadataArt;
-    @Nullable
-    private MediaMetadata nextSongMetadata;
+    @Nullable private volatile Bitmap metadataThumbnail;
+    @Nullable private Bitmap metadataArt;
+    @Nullable private MediaMetadata nextSongMetadata;
     private long nextSongMetadataUptimeMs;
     private boolean nextSongMetadataIsAmbiguous;
 
@@ -272,7 +269,6 @@ public final class SmartDownloadsManager {
                     return;
                 }
 
-                // Dislike or explicit unlike removes queued/downloaded copy.
                 worker.removeFromQueue(targetId);
                 boolean shouldEvict = (track.isCached || track.isDownloading)
                         && SmartDownloadsPatch.canRemoveTracks()
@@ -319,7 +315,6 @@ public final class SmartDownloadsManager {
 
         if (!videoId.equals(activeVideoId)) onNewVideoId(videoId);
 
-        // Lightweight watchdog (uses 10-min cached liked list -> zero network spam).
         if (AccountHistoryClient.isSmartDownloadsLikedEnabled()) {
             long elapsedNow = SystemClock.elapsedRealtime();
             if (elapsedNow >= nextLikedWatchdogMs) {
@@ -415,10 +410,6 @@ public final class SmartDownloadsManager {
         SmartDownloadsToolbarButton.update();
     }
 
-    /**
-     * Immediately ensures liked songs from the user's account (up to the user's SeekBar limit)
-     * are downloaded, and automatically re-queues any that were deleted unless unliked/disliked.
-     */
     private void syncLikedSongs() {
         try {
             if (!AccountHistoryClient.isSmartDownloadsLikedEnabled() || !AccountHistoryClient.isAuthenticated()) {
@@ -431,7 +422,6 @@ public final class SmartDownloadsManager {
             Set<String> queuedIds = getQueuedIds();
             final long nowMs = System.currentTimeMillis();
 
-            // Reconcile any cached liked track that was manually deleted from offline storage.
             for (HistoryTrack item : liked) {
                 SmartDownloadTrack existing = store.getTrack(item.videoId());
                 if (existing != null && existing.isCached && !OfflineVideoExporter.isExportable(item.videoId())) {
@@ -502,19 +492,17 @@ public final class SmartDownloadsManager {
     }
 
     public void syncWithOfflineStorage() {
-        boolean removedLiked = false;
         for (SmartDownloadTrack track : store.getAllTracksSorted()) {
             if (!track.isCached && !track.isDownloading) continue;
 
             final boolean saved = OfflineVideoExporter.isExportable(track.videoId);
             if (track.isCached && !saved) {
                 store.markEvicted(track.videoId, str("morphe_music_smart_downloads_reason_removed_in_app"));
-                if (track.isLiked) removedLiked = true;
             } else if (track.isDownloading && saved) {
                 onTrackDownloadVerified(track.videoId);
             }
         }
-        if (removedLiked && AccountHistoryClient.isSmartDownloadsLikedEnabled()) {
+        if (AccountHistoryClient.isSmartDownloadsLikedEnabled()) {
             executor.execute(this::syncLikedSongs);
         }
     }
@@ -542,7 +530,6 @@ public final class SmartDownloadsManager {
             removeOnlyOpenedBeforeToday();
             final long now = System.currentTimeMillis();
             store.removeStaleTracks(now - TimeUnit.DAYS.toMillis(STALE_TRACK_DAYS));
-            syncLikedSongs();
 
             if (!SmartDownloadsPatch.canRemoveTracks()) return;
 
