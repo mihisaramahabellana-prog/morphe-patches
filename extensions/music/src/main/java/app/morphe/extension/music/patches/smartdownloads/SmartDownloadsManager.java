@@ -9,7 +9,6 @@ package app.morphe.extension.music.patches.smartdownloads;
 
 import static app.morphe.extension.shared.StringRef.str;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import android.media.MediaMetadata;
 import android.media.ThumbnailUtils;
@@ -47,7 +46,6 @@ public final class SmartDownloadsManager {
     public static final int MIN_MAX_STORAGE_MB = 250;
 
     private static final long BYTES_PER_MB = 1024L * 1024L;
-
     private static final double VALID_PLAY_RATIO = 0.65;
     private static final double LOOP_RESET_MIN_RATIO = 0.55;
     private static final long LOOP_RESET_MAX_POSITION_MS = 5000;
@@ -57,7 +55,7 @@ public final class SmartDownloadsManager {
     private static final int MIN_PLAY_THRESHOLD = 1;
     private static final double EXPLICIT_DEFAULT_SCORE = 50.0;
     private static final long MAINTENANCE_INTERVAL_MS = TimeUnit.MINUTES.toMillis(30);
-    private static final long LIKED_SYNC_INTERVAL_MS = TimeUnit.HOURS.toMillis(6);
+    private static final long LIKED_WATCHDOG_INTERVAL_MS = TimeUnit.SECONDS.toMillis(15);
     private static final long STALE_TRACK_DAYS = 90;
     private static final long ONLY_OPENED_MIN_AGE_MS = TimeUnit.HOURS.toMillis(1);
     private static final int THUMBNAIL_SIZE_PX = 120;
@@ -92,12 +90,11 @@ public final class SmartDownloadsManager {
     private long lastPlaybackPositionMs;
     private boolean countedCurrentPlay;
     private volatile long lastMaintenanceMs;
-    private long nextLikedSyncMs;
-    private int lastLikedLimit;
+    private volatile long nextLikedWatchdogMs;
 
     private SmartDownloadsManager() {
         VideoInformation.addVideoIdListener(this::onNewVideoId);
-        AccountHistoryClient.setOnSessionReadyListener(() -> executor.execute(this::syncLikedSongsIfDue));
+        AccountHistoryClient.setOnSessionReadyListener(() -> executor.execute(this::syncLikedSongs));
     }
 
     public static SmartDownloadsManager getInstance() {
@@ -187,10 +184,8 @@ public final class SmartDownloadsManager {
 
     private static boolean isOtherSong(String title, String artist, MediaMetadata metadata) {
         if (title.isEmpty()) return false;
-
         String otherTitle = getText(metadata, MediaMetadata.METADATA_KEY_TITLE);
         if (!otherTitle.isEmpty() && !otherTitle.equals(title)) return true;
-
         String otherArtist = getText(metadata, MediaMetadata.METADATA_KEY_ARTIST);
         return !otherArtist.isEmpty() && !artist.isEmpty() && !otherArtist.equals(artist);
     }
@@ -250,24 +245,41 @@ public final class SmartDownloadsManager {
 
     void onLikeClicked(@Nullable String serviceName, @Nullable String videoId) {
         final boolean liked = SERVICE_LIKE.equals(serviceName);
-        if (!liked && !SERVICE_REMOVE_LIKE.equals(serviceName) && !SERVICE_DISLIKE.equals(serviceName)) {
-            return;
-        }
-        String likedVideoId = videoId != null && VideoInformation.isVideoId(videoId)
-                ? videoId
-                : VideoInformation.getVideoId();
-        if (!VideoInformation.isVideoId(likedVideoId)) return;
+        final boolean disliked = SERVICE_DISLIKE.equals(serviceName);
+        final boolean unliked = SERVICE_REMOVE_LIKE.equals(serviceName);
+        if (!liked && !unliked && !disliked) return;
+
+        String targetId = videoId != null && VideoInformation.isVideoId(videoId)
+                ? videoId : VideoInformation.getVideoId();
+        if (!VideoInformation.isVideoId(targetId)) return;
+
+        if (liked) AccountHistoryClient.invalidateLikedCache();
+        else AccountHistoryClient.removeLikedTrack(targetId);
 
         executor.execute(() -> {
             try {
-                SmartDownloadTrack track = store.markLiked(likedVideoId, liked, System.currentTimeMillis(),
-                        getMetadataTitle(likedVideoId), getMetadataArtist(likedVideoId));
-                saveMetadataThumbnail(likedVideoId);
+                SmartDownloadTrack track = store.markLiked(targetId, liked, System.currentTimeMillis(),
+                        getMetadataTitle(targetId), getMetadataArtist(targetId));
+                saveMetadataThumbnail(targetId);
                 worker.reprioritize(store, getPlayThreshold());
 
-                if (liked && Settings.SMART_DOWNLOADS_LIKE_BOOST.get() && !track.isCached && !track.isExcluded) {
-                    queue(likedVideoId, SmartDownloadTrack.PRIORITY_CRITICAL, track.recommendationScore);
-                    Utils.showToastShort(str("morphe_music_smart_downloads_toast_queued_like"));
+                if (liked) {
+                    if ((Settings.SMART_DOWNLOADS_LIKE_BOOST.get() || Settings.SMART_DOWNLOADS_LIKED_SYNC.get())
+                            && !track.isCached && !track.isExcluded) {
+                        queue(targetId, SmartDownloadTrack.PRIORITY_CRITICAL, track.recommendationScore);
+                        Utils.showToastShort(str("morphe_music_smart_downloads_toast_queued_like"));
+                    }
+                    return;
+                }
+
+                // Dislike or explicit unlike removes queued/downloaded copy.
+                worker.removeFromQueue(targetId);
+                boolean shouldEvict = (track.isCached || track.isDownloading)
+                        && SmartDownloadsPatch.canRemoveTracks()
+                        && (disliked || (!track.isEvictionProtected()
+                        && (Settings.SMART_DOWNLOADS_LIKED_SYNC.get() || track.playCount < getPlayThreshold())));
+                if (shouldEvict) {
+                    evictTrack(targetId, str("morphe_music_smart_downloads_reason_canceled"));
                 }
             } catch (Exception ex) {
                 Logger.printException(() -> "onLikeClicked failure", ex);
@@ -287,6 +299,10 @@ public final class SmartDownloadsManager {
         if (!Settings.SMART_DOWNLOADS.get()) return;
         worker.resume();
 
+        if (AccountHistoryClient.isSmartDownloadsLikedEnabled()) {
+            executor.execute(this::syncLikedSongs);
+        }
+
         final long now = System.currentTimeMillis();
         if (now - lastMaintenanceMs >= MAINTENANCE_INTERVAL_MS) {
             lastMaintenanceMs = now;
@@ -301,8 +317,15 @@ public final class SmartDownloadsManager {
         String videoId = VideoInformation.getVideoId();
         if (!VideoInformation.isVideoId(videoId)) return;
 
-        if (!videoId.equals(activeVideoId)) {
-            onNewVideoId(videoId);
+        if (!videoId.equals(activeVideoId)) onNewVideoId(videoId);
+
+        // Lightweight watchdog (uses 10-min cached liked list -> zero network spam).
+        if (AccountHistoryClient.isSmartDownloadsLikedEnabled()) {
+            long elapsedNow = SystemClock.elapsedRealtime();
+            if (elapsedNow >= nextLikedWatchdogMs) {
+                nextLikedWatchdogMs = elapsedNow + LIKED_WATCHDOG_INTERVAL_MS;
+                executor.execute(this::syncLikedSongs);
+            }
         }
 
         final long lengthMs = VideoInformation.getVideoLength();
@@ -387,41 +410,52 @@ public final class SmartDownloadsManager {
         if (enabled) {
             worker.resume();
             SmartSyncManager.runIfDue();
-            executor.execute(this::syncLikedSongsIfDue);
+            executor.execute(this::syncLikedSongs);
         }
         SmartDownloadsToolbarButton.update();
     }
 
-    private void syncLikedSongsIfDue() {
+    /**
+     * Immediately ensures liked songs from the user's account (up to the user's SeekBar limit)
+     * are downloaded, and automatically re-queues any that were deleted unless unliked/disliked.
+     */
+    private void syncLikedSongs() {
         try {
             if (!AccountHistoryClient.isSmartDownloadsLikedEnabled() || !AccountHistoryClient.isAuthenticated()) {
                 return;
             }
             final int limit = getLikedDownloadLimit();
-            final long elapsedNow = SystemClock.elapsedRealtime();
-            if (limit == lastLikedLimit && elapsedNow < nextLikedSyncMs) return;
-
-            nextLikedSyncMs = elapsedNow + LIKED_SYNC_INTERVAL_MS;
-            lastLikedLimit = limit;
-
             List<HistoryTrack> liked = AccountHistoryClient.getLikedSongs(limit, false);
             if (liked.isEmpty()) return;
+
+            Set<String> queuedIds = getQueuedIds();
+            final long nowMs = System.currentTimeMillis();
+
+            // Reconcile any cached liked track that was manually deleted from offline storage.
+            for (HistoryTrack item : liked) {
+                SmartDownloadTrack existing = store.getTrack(item.videoId());
+                if (existing != null && existing.isCached && !OfflineVideoExporter.isExportable(item.videoId())) {
+                    store.markEvicted(item.videoId(), str("morphe_music_smart_downloads_reason_removed_in_app"));
+                }
+            }
 
             int budget = Math.min(limit, Math.max(0, getMaxSongs() - store.getCachedCount() - getQueuedCount()));
             if (budget <= 0) return;
 
-            final long nowMs = System.currentTimeMillis();
             int queued = 0;
             for (HistoryTrack item : liked) {
                 if (queued >= budget) break;
-                SmartDownloadTrack existing = store.getTrack(item.videoId());
+                String vid = item.videoId();
+                if (queuedIds.contains(vid)) continue;
+
+                SmartDownloadTrack existing = store.getTrack(vid);
                 if (existing != null && (existing.isCached || existing.isDownloading || existing.isExcluded)) {
                     continue;
                 }
-                if (OfflineVideoExporter.isExportable(item.videoId())) continue;
+                if (OfflineVideoExporter.isExportable(vid)) continue;
 
-                SmartDownloadTrack updated = store.markLiked(item.videoId(), true, nowMs, item.title(), item.artist());
-                queue(item.videoId(), SmartDownloadTrack.PRIORITY_HIGH, updated.recommendationScore);
+                SmartDownloadTrack updated = store.markLiked(vid, true, nowMs, item.title(), item.artist());
+                queue(vid, SmartDownloadTrack.PRIORITY_HIGH, updated.recommendationScore);
                 queued++;
             }
             final int queuedCount = queued;
@@ -429,7 +463,7 @@ public final class SmartDownloadsManager {
                 Logger.printDebug(() -> "Queued " + queuedCount + " liked songs from account");
             }
         } catch (Exception ex) {
-            Logger.printException(() -> "syncLikedSongsIfDue failure", ex);
+            Logger.printException(() -> "syncLikedSongs failure", ex);
         }
     }
 
@@ -439,9 +473,7 @@ public final class SmartDownloadsManager {
 
     boolean cancelDownload(String videoId) {
         SmartDownloadTrack track = store.getTrack(videoId);
-        if (track == null || !track.isDownloading || !SmartDownloadsPatch.canRemoveTracks()) {
-            return false;
-        }
+        if (track == null || !track.isDownloading || !SmartDownloadsPatch.canRemoveTracks()) return false;
         evictTrack(videoId, str("morphe_music_smart_downloads_reason_canceled"));
         return true;
     }
@@ -470,15 +502,20 @@ public final class SmartDownloadsManager {
     }
 
     public void syncWithOfflineStorage() {
+        boolean removedLiked = false;
         for (SmartDownloadTrack track : store.getAllTracksSorted()) {
             if (!track.isCached && !track.isDownloading) continue;
 
             final boolean saved = OfflineVideoExporter.isExportable(track.videoId);
             if (track.isCached && !saved) {
                 store.markEvicted(track.videoId, str("morphe_music_smart_downloads_reason_removed_in_app"));
+                if (track.isLiked) removedLiked = true;
             } else if (track.isDownloading && saved) {
                 onTrackDownloadVerified(track.videoId);
             }
+        }
+        if (removedLiked && AccountHistoryClient.isSmartDownloadsLikedEnabled()) {
+            executor.execute(this::syncLikedSongs);
         }
     }
 
@@ -505,7 +542,7 @@ public final class SmartDownloadsManager {
             removeOnlyOpenedBeforeToday();
             final long now = System.currentTimeMillis();
             store.removeStaleTracks(now - TimeUnit.DAYS.toMillis(STALE_TRACK_DAYS));
-            syncLikedSongsIfDue();
+            syncLikedSongs();
 
             if (!SmartDownloadsPatch.canRemoveTracks()) return;
 
@@ -593,6 +630,9 @@ public final class SmartDownloadsManager {
         worker.removeFromQueue(videoId);
         removeDownloadIfManaged(videoId);
         store.removeTrackCompletely(videoId);
+        if (AccountHistoryClient.isSmartDownloadsLikedEnabled()) {
+            executor.execute(this::syncLikedSongs);
+        }
         return true;
     }
 
