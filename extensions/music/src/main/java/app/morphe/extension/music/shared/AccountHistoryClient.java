@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 
 import app.morphe.extension.music.settings.Settings;
@@ -96,6 +95,7 @@ public final class AccountHistoryClient {
     private static volatile String historyLastKey = "recent";
     private static volatile String historyLastTitle = "Recent";
     private static volatile String historyClientVersion = CLASSIC_CLIENT_VERSION;
+    private static volatile String lastHistoryDebug = "";
 
     private static volatile List<HistoryTrack> cachedLiked = List.of();
     private static volatile long likedFetchedAtMs;
@@ -104,6 +104,10 @@ public final class AccountHistoryClient {
     private static volatile long playlistsFetchedAtMs;
 
     private AccountHistoryClient() {}
+
+    public static String getLastHistoryDebug() {
+        return lastHistoryDebug;
+    }
 
     public static boolean isAskMusicAdvancedEnabled() {
         return Settings.ASK_MUSIC_ENABLED.get() && Settings.ASK_MUSIC_ADVANCED_MODE.get();
@@ -374,7 +378,10 @@ public final class AccountHistoryClient {
 
     public static synchronized List<HistorySection> getHistorySections(boolean forceRefresh) {
         Map<String, String> headers = accountHeaders;
-        if (headers == null || !isAnyFeatureEnabled()) return List.of();
+        if (headers == null || !isAnyFeatureEnabled()) {
+            lastHistoryDebug = "skip:auth=" + (headers != null);
+            return List.of();
+        }
 
         long now = SystemClock.elapsedRealtime();
         if (!forceRefresh && !cachedHistory.isEmpty() && now - historyFetchedAtMs < CACHE_TTL_MS) {
@@ -390,6 +397,7 @@ public final class AccountHistoryClient {
             }
             return cachedHistory;
         } catch (Exception ex) {
+            lastHistoryDebug = "err:" + ex.getClass().getSimpleName() + ":" + ex.getMessage();
             RequestErrors.log("AccountHistoryClient.getHistorySections", ex);
             return cachedHistory;
         }
@@ -450,10 +458,12 @@ public final class AccountHistoryClient {
         Map<String, Set<String>> seenByKey = new LinkedHashMap<>();
         String[] cursor = {"recent", "Recent"};
         String token = null;
+        int pages = 0;
 
         JSONObject body = createBody(ver, "en").put("browseId", HISTORY_BROWSE_ID);
         for (int page = 0; page < MAX_HISTORY_PAGES; page++) {
             JSONObject resp = post(headers, BROWSE, body, ver);
+            pages++;
             walkHistoryNodes(resp, cursor, titlesByKey, tracksByKey, seenByKey, null);
             token = nextContinuationToken(resp);
             if (token == null) break;
@@ -464,13 +474,11 @@ public final class AccountHistoryClient {
         historyLastKey = cursor[0];
         historyLastTitle = cursor[1];
         historyClientVersion = ver;
-        return buildSectionList(titlesByKey, tracksByKey);
+        List<HistorySection> sections = buildSectionList(titlesByKey, tracksByKey);
+        lastHistoryDebug = "ver=" + ver + ",pages=" + pages + ",sec=" + sections.size();
+        return sections;
     }
 
-    /**
-     * Walks browse responses depth-first so section titles on parent itemSectionRenderer headers,
-     * shelf headers, shelf titles, and shelf continuations are always matched to their tracks.
-     */
     private static void walkHistoryNodes(@Nullable Object node, String[] cursor,
                                          Map<String, String> titlesByKey,
                                          Map<String, List<HistoryTrack>> tracksByKey,
@@ -816,14 +824,10 @@ public final class AccountHistoryClient {
     }
 
     private static JSONObject createBody(String clientVersion, @Nullable String hlOverride) throws JSONException {
-        JSONObject client = new JSONObject()
+        return new JSONObject().put("context", new JSONObject().put("client", new JSONObject()
                 .put("clientName", CLIENT_NAME)
                 .put("clientVersion", clientVersion)
-                .put("hl", hlOverride != null ? hlOverride : Requester.getAppLocale().getLanguage())
-                .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000);
-        String country = Requester.getAppLocale().getCountry();
-        if (!country.isEmpty()) client.put("gl", country);
-        return new JSONObject().put("context", new JSONObject().put("client", client));
+                .put("hl", hlOverride != null ? hlOverride : Requester.getAppLocale().getLanguage())));
     }
 
     private static JSONObject post(Map<String, String> headers, Route.CompiledRoute route,
