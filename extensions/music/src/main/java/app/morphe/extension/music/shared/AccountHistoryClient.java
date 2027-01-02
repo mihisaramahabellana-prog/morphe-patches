@@ -43,18 +43,26 @@ import app.morphe.extension.shared.utils.JsonUtils;
 public final class AccountHistoryClient {
 
     public record HistoryTrack(String videoId, String title, String artist, String section) {
-        public String label() { return artist.isEmpty() ? title : title + " - " + artist; }
+        public String label() {
+            return artist.isEmpty() ? title : title + " - " + artist;
+        }
     }
 
-    public record HistorySection(String key, String title, List<HistoryTrack> tracks) {}
+    public record HistorySection(String key, String title, List<HistoryTrack> tracks) {
+    }
 
-    public record UserPlaylist(String playlistId, String title, String subtitle) {}
+    public record UserPlaylist(String playlistId, String title, String subtitle) {
+    }
 
     private static final String YT_API_URL = "https://youtubei.googleapis.com/youtubei/v1/";
-    private static final Route.CompiledRoute BROWSE = new Route(Route.Method.POST, "browse?prettyPrint=false").compile();
-    private static final Route.CompiledRoute CREATE_PLAYLIST = new Route(Route.Method.POST, "playlist/create?prettyPrint=false").compile();
-    private static final Route.CompiledRoute EDIT_PLAYLIST = new Route(Route.Method.POST, "browse/edit_playlist?prettyPrint=false").compile();
-    private static final Route.CompiledRoute NEXT = new Route(Route.Method.POST, "next?prettyPrint=false").compile();
+    private static final Route.CompiledRoute BROWSE =
+            new Route(Route.Method.POST, "browse?prettyPrint=false").compile();
+    private static final Route.CompiledRoute CREATE_PLAYLIST =
+            new Route(Route.Method.POST, "playlist/create?prettyPrint=false").compile();
+    private static final Route.CompiledRoute EDIT_PLAYLIST =
+            new Route(Route.Method.POST, "browse/edit_playlist?prettyPrint=false").compile();
+    private static final Route.CompiledRoute NEXT =
+            new Route(Route.Method.POST, "next?prettyPrint=false").compile();
 
     private static final String CLIENT_NAME = "ANDROID_MUSIC";
     private static final int CLIENT_ID = 21;
@@ -170,16 +178,22 @@ public final class AccountHistoryClient {
         playlistsFetchedAtMs = 0L;
     }
 
-    public static synchronized void invalidateLikedCache() { likedFetchedAtMs = 0L; }
+    public static synchronized void invalidateLikedCache() {
+        likedFetchedAtMs = 0L;
+    }
 
     public static synchronized void removeLikedTrack(String videoId) {
         if (videoId == null || videoId.isEmpty() || cachedLiked.isEmpty()) return;
         List<HistoryTrack> updated = new ArrayList<>(cachedLiked.size());
-        for (HistoryTrack t : cachedLiked) if (!t.videoId().equals(videoId)) updated.add(t);
+        for (HistoryTrack t : cachedLiked) {
+            if (!t.videoId().equals(videoId)) updated.add(t);
+        }
         cachedLiked = List.copyOf(updated);
     }
 
-    public static boolean isAuthenticated() { return accountHeaders != null; }
+    public static boolean isAuthenticated() {
+        return accountHeaders != null;
+    }
 
     public static List<String> getCachedHistorySectionKeys() {
         List<String> keys = new ArrayList<>(cachedHistory.size());
@@ -290,7 +304,8 @@ public final class AccountHistoryClient {
     private static void collectAnyPlaylists(@Nullable Object node, Map<String, UserPlaylist> out, int limit) {
         if (out.size() >= limit) return;
         if (node instanceof JSONObject obj) {
-            if (!obj.has("contents") && !obj.has("items") && !obj.has("tabs") && obj.has("title")) {
+            boolean isContainer = obj.has("contents") || obj.has("items") || obj.has("tabs");
+            if (!isContainer && obj.has("title")) {
                 addPlaylistItem(obj, getText(obj.opt("title")).trim(), getText(obj.opt("subtitle")).trim(), out);
             }
             for (Iterator<String> it = obj.keys(); it.hasNext() && out.size() < limit; ) {
@@ -298,7 +313,9 @@ public final class AccountHistoryClient {
                 if (!"menu".equals(key)) collectAnyPlaylists(obj.opt(key), out, limit);
             }
         } else if (node instanceof JSONArray arr) {
-            for (int i = 0; i < arr.length() && out.size() < limit; i++) collectAnyPlaylists(arr.opt(i), out, limit);
+            for (int i = 0; i < arr.length() && out.size() < limit; i++) {
+                collectAnyPlaylists(arr.opt(i), out, limit);
+            }
         }
     }
 
@@ -382,11 +399,15 @@ public final class AccountHistoryClient {
         List<HistorySection> sections = getHistorySections(false);
         List<HistoryTrack> matches = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
-        for (HistorySection sec : sections) collectMatches(sec.tracks(), queryLower, maxMatches, seen, matches);
+        for (HistorySection sec : sections) {
+            collectMatches(sec.tracks(), queryLower, maxMatches, seen, matches);
+        }
 
         Map<String, String> headers = accountHeaders;
         String token = historyContinuation;
-        if (matches.size() >= maxMatches || headers == null || token == null || !isAnyFeatureEnabled()) return matches;
+        if (matches.size() >= maxMatches || headers == null || token == null || !isAnyFeatureEnabled()) {
+            return matches;
+        }
 
         Map<String, String> titlesByKey = new LinkedHashMap<>();
         Map<String, List<HistoryTrack>> tracksByKey = new LinkedHashMap<>();
@@ -407,7 +428,7 @@ public final class AccountHistoryClient {
                 if (System.nanoTime() >= deadline) break;
                 JSONObject resp = post(headers, BROWSE, createBody(ver, "en").put("continuation", token), ver);
                 List<HistoryTrack> pageTracks = new ArrayList<>();
-                parseHistoryPage(resp, cursor, titlesByKey, tracksByKey, seenByKey, pageTracks);
+                walkHistoryNodes(resp, cursor, titlesByKey, tracksByKey, seenByKey, pageTracks);
                 collectMatches(pageTracks, queryLower, maxMatches, seen, matches);
                 token = nextContinuationToken(resp);
             }
@@ -433,7 +454,7 @@ public final class AccountHistoryClient {
         JSONObject body = createBody(ver, "en").put("browseId", HISTORY_BROWSE_ID);
         for (int page = 0; page < MAX_HISTORY_PAGES; page++) {
             JSONObject resp = post(headers, BROWSE, body, ver);
-            parseHistoryPage(resp, cursor, titlesByKey, tracksByKey, seenByKey, null);
+            walkHistoryNodes(resp, cursor, titlesByKey, tracksByKey, seenByKey, null);
             token = nextContinuationToken(resp);
             if (token == null) break;
             body = createBody(ver, "en").put("continuation", token);
@@ -446,31 +467,85 @@ public final class AccountHistoryClient {
         return buildSectionList(titlesByKey, tracksByKey);
     }
 
-    private static void parseHistoryPage(JSONObject resp, String[] cursor,
+    /**
+     * Walks browse responses depth-first so section titles on parent itemSectionRenderer headers,
+     * shelf headers, shelf titles, and shelf continuations are always matched to their tracks.
+     */
+    private static void walkHistoryNodes(@Nullable Object node, String[] cursor,
                                          Map<String, String> titlesByKey,
                                          Map<String, List<HistoryTrack>> tracksByKey,
                                          Map<String, Set<String>> seenByKey,
                                          @Nullable List<HistoryTrack> pageOut) {
-        List<JSONObject> shelves = new ArrayList<>();
-        WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
-        for (JSONObject shelf : shelves) {
-            String title = getText(shelf.opt("title")).trim();
-            if (title.isEmpty()) title = cursor[1];
-            String key = normalizeSectionKey(title);
-            cursor[0] = key;
-            cursor[1] = title;
-            List<HistoryTrack> items = parseShelfTracks(shelf, title);
-            appendIntoSection(key, title, items, titlesByKey, tracksByKey, seenByKey);
-            if (pageOut != null) pageOut.addAll(items);
+        if (node instanceof JSONObject obj) {
+            if (obj.has("header")) {
+                String hdrTitle = extractSectionHeaderTitle(obj.opt("header"));
+                if (!hdrTitle.isEmpty()) {
+                    cursor[1] = hdrTitle;
+                    cursor[0] = normalizeSectionKey(hdrTitle);
+                }
+            }
+            JSONObject shelf = obj.optJSONObject("musicShelfRenderer");
+            if (shelf != null) {
+                String title = getText(shelf.opt("title")).trim();
+                if (title.isEmpty()) title = extractSectionHeaderTitle(shelf.opt("header"));
+                if (title.isEmpty()) title = cursor[1];
+                String key = normalizeSectionKey(title);
+                cursor[0] = key;
+                cursor[1] = title;
+                List<HistoryTrack> items = parseShelfTracks(shelf, title);
+                appendIntoSection(key, title, items, titlesByKey, tracksByKey, seenByKey);
+                if (pageOut != null) pageOut.addAll(items);
+                return;
+            }
+            JSONObject contShelf = obj.optJSONObject("musicShelfContinuation");
+            if (contShelf != null) {
+                String title = getText(contShelf.opt("title")).trim();
+                if (title.isEmpty()) title = cursor[1];
+                String key = normalizeSectionKey(title);
+                cursor[0] = key;
+                cursor[1] = title;
+                List<HistoryTrack> items = parseShelfTracks(contShelf, title);
+                appendIntoSection(key, title, items, titlesByKey, tracksByKey, seenByKey);
+                if (pageOut != null) pageOut.addAll(items);
+                return;
+            }
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String k = it.next();
+                if (!"header".equals(k) && !"continuation".equals(k)) {
+                    walkHistoryNodes(obj.opt(k), cursor, titlesByKey, tracksByKey, seenByKey, pageOut);
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                walkHistoryNodes(arr.opt(i), cursor, titlesByKey, tracksByKey, seenByKey, pageOut);
+            }
         }
+    }
 
-        List<JSONObject> contShelves = new ArrayList<>();
-        WebRequests.collectRenderers(resp, "musicShelfContinuation", contShelves);
-        for (JSONObject shelf : contShelves) {
-            List<HistoryTrack> items = parseShelfTracks(shelf, cursor[1]);
-            appendIntoSection(cursor[0], cursor[1], items, titlesByKey, tracksByKey, seenByKey);
-            if (pageOut != null) pageOut.addAll(items);
+    private static String extractSectionHeaderTitle(@Nullable Object headerNode) {
+        if (headerNode == null) return "";
+        String t = findTextForKey(headerNode, "title");
+        return t != null ? t : "";
+    }
+
+    @Nullable
+    private static String findTextForKey(@Nullable Object node, String targetKey) {
+        if (node instanceof JSONObject obj) {
+            if (obj.has(targetKey)) {
+                String txt = getText(obj.opt(targetKey)).trim();
+                if (!txt.isEmpty()) return txt;
+            }
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String found = findTextForKey(obj.opt(it.next()), targetKey);
+                if (found != null) return found;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = findTextForKey(arr.opt(i), targetKey);
+                if (found != null) return found;
+            }
         }
+        return null;
     }
 
     private static List<HistorySection> buildSectionList(Map<String, String> titlesByKey,
@@ -493,7 +568,9 @@ public final class AccountHistoryClient {
         titlesByKey.putIfAbsent(key, title);
         List<HistoryTrack> list = tracksByKey.computeIfAbsent(key, k -> new ArrayList<>());
         Set<String> seen = seenByKey.computeIfAbsent(key, k -> new LinkedHashSet<>());
-        for (HistoryTrack t : items) if (seen.add(t.videoId())) list.add(t);
+        for (HistoryTrack t : items) {
+            if (seen.add(t.videoId())) list.add(t);
+        }
     }
 
     private static void collectMatches(List<HistoryTrack> source, String queryLower, int max,
