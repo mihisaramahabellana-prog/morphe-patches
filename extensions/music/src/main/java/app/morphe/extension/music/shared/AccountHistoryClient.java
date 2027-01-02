@@ -65,7 +65,9 @@ public final class AccountHistoryClient {
 
     private static final String CLIENT_NAME = "ANDROID_MUSIC";
     private static final int CLIENT_ID = 21;
+    private static final String CLASSIC_CLIENT_VERSION = "7.16.53";
     private static final String HISTORY_BROWSE_ID = "FEmusic_history";
+    private static final String LIKED_PLAYLIST_ID = "LM";
     private static final String LIKED_BROWSE_ID = "VLLM";
     private static final String LIBRARY_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists";
     private static final String BACKUP_PLAYLIST_TITLE = "Morphe Smart Downloads Backup";
@@ -84,6 +86,7 @@ public final class AccountHistoryClient {
     private static volatile Map<String, String> accountHeaders;
     @Nullable
     private static volatile Runnable onSessionReadyListener;
+    private static volatile boolean wasSmartLikedEnabled;
 
     private static volatile List<HistorySection> cachedHistory = List.of();
     private static volatile long historyFetchedAtMs;
@@ -94,16 +97,13 @@ public final class AccountHistoryClient {
     private static volatile long playlistsFetchedAtMs;
     private static volatile String lastPlaylistsDebug = "";
     private static volatile String lastTracksDebug = "";
+    private static volatile String lastHistoryDebug = "";
 
     private AccountHistoryClient() {}
 
-    public static String getLastPlaylistsDebug() {
-        return lastPlaylistsDebug;
-    }
-
-    public static String getLastTracksDebug() {
-        return lastTracksDebug;
-    }
+    public static String getLastPlaylistsDebug() { return lastPlaylistsDebug; }
+    public static String getLastTracksDebug() { return lastTracksDebug; }
+    public static String getLastHistoryDebug() { return lastHistoryDebug; }
 
     public static boolean isAskMusicAdvancedEnabled() {
         return Settings.ASK_MUSIC_ENABLED.get() && Settings.ASK_MUSIC_ADVANCED_MODE.get();
@@ -119,7 +119,8 @@ public final class AccountHistoryClient {
 
     public static void setOnSessionReadyListener(@Nullable Runnable listener) {
         onSessionReadyListener = listener;
-        if (listener != null && accountHeaders != null) {
+        if (listener != null && accountHeaders != null && isSmartDownloadsLikedEnabled()) {
+            wasSmartLikedEnabled = true;
             Utils.runOnBackgroundThread(listener);
         }
     }
@@ -127,6 +128,7 @@ public final class AccountHistoryClient {
     public static void setRequestHeaders(String url, Map<String, String> headers) {
         try {
             if (!isAnyFeatureEnabled()) {
+                wasSmartLikedEnabled = false;
                 clearSession();
                 return;
             }
@@ -144,10 +146,15 @@ public final class AccountHistoryClient {
                 if (accountChanged) clearDataCache();
 
                 accountHeaders = next;
-                if ((prev == null || accountChanged) && onSessionReadyListener != null) {
+                boolean likedNowEnabled = isSmartDownloadsLikedEnabled();
+                boolean likedJustEnabled = likedNowEnabled && !wasSmartLikedEnabled;
+                wasSmartLikedEnabled = likedNowEnabled;
+
+                if (onSessionReadyListener != null && (prev == null || accountChanged || likedJustEnabled)) {
                     Utils.runOnBackgroundThread(onSessionReadyListener);
                 }
             } else if (isAccountEndpoint(url)) {
+                wasSmartLikedEnabled = false;
                 clearSession();
             }
         } catch (Exception ex) {
@@ -202,13 +209,14 @@ public final class AccountHistoryClient {
         Map<String, String> headers = accountHeaders;
         if (headers == null) throw new IOException("Session not authenticated");
 
-        JSONObject body = createBody()
+        String ver = Utils.getAppVersionName();
+        JSONObject body = createBody(ver)
                 .put("title", title)
                 .put("privacyStatus", privacyStatus.toUpperCase(Locale.ROOT))
                 .put("description", description);
         if (!videoIds.isEmpty()) body.put("videoIds", new JSONArray(videoIds));
 
-        String id = post(headers, CREATE_PLAYLIST, body).optString("playlistId");
+        String id = post(headers, CREATE_PLAYLIST, body, ver).optString("playlistId");
         if (id.isEmpty()) throw new IOException("Playlist was not created");
         playlistsFetchedAtMs = 0L;
         return id;
@@ -227,8 +235,9 @@ public final class AccountHistoryClient {
         }
         if (actions.length() == 0) return;
 
+        String ver = Utils.getAppVersionName();
         JSONObject resp = post(headers, EDIT_PLAYLIST,
-                createBody().put("playlistId", stripVl(playlistId)).put("actions", actions));
+                createBody(ver).put("playlistId", stripVl(playlistId)).put("actions", actions), ver);
         String status = resp.optString("status");
         if (!"STATUS_SUCCEEDED".equals(status)) throw new IOException("Failed to add tracks: " + status);
         playlistsFetchedAtMs = 0L;
@@ -247,12 +256,13 @@ public final class AccountHistoryClient {
         }
 
         try {
+            String ver = Utils.getAppVersionName();
             Map<String, UserPlaylist> found = new LinkedHashMap<>();
-            JSONObject body = createBody().put("browseId", LIBRARY_PLAYLISTS_BROWSE_ID);
+            JSONObject body = createBody(ver).put("browseId", LIBRARY_PLAYLISTS_BROWSE_ID);
             int twoRowCount = 0, listRowCount = 0, vlCount = 0;
 
             for (int page = 0; page < MAX_LIBRARY_PAGES && found.size() < limit; page++) {
-                JSONObject resp = post(headers, BROWSE, body);
+                JSONObject resp = post(headers, BROWSE, body, ver);
                 vlCount += countVlBrowseIds(resp);
 
                 List<JSONObject> twoRows = new ArrayList<>();
@@ -283,7 +293,7 @@ public final class AccountHistoryClient {
                 if (cont.isEmpty()) break;
                 String token = cont.get(0).optString("continuation");
                 if (token.isEmpty()) break;
-                body = createBody().put("continuation", token);
+                body = createBody(ver).put("continuation", token);
             }
 
             lastPlaylistsDebug = "ok:found=" + found.size() + ",twoRow=" + twoRowCount
@@ -377,38 +387,29 @@ public final class AccountHistoryClient {
             return List.of();
         }
         try {
+            String ver = Utils.getAppVersionName();
             String rawId = stripVl(playlistId);
             List<HistoryTrack> out = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
 
-            JSONObject nextResp = post(headers, NEXT, createBody().put("playlistId", rawId));
-            List<JSONObject> panels = new ArrayList<>();
-            WebRequests.collectRenderers(nextResp, "playlistPanelVideoRenderer", panels);
-            for (JSONObject row : panels) {
-                if (out.size() >= maxTracks) break;
-                String vid = row.optString("videoId");
-                String title = getText(row.opt("title")).trim();
-                String byline = getText(row.opt("shortBylineText")).trim();
-                if (byline.isEmpty()) byline = getText(row.opt("longBylineText")).trim();
-                if (!vid.isEmpty() && !title.isEmpty() && seen.add(vid)) {
-                    out.add(new HistoryTrack(vid, title, extractArtist(byline), "Playlist"));
-                }
-            }
+            JSONObject nextResp = post(headers, NEXT, createBody(ver).put("playlistId", rawId), ver);
+            collectPanelTracks(nextResp, "Playlist", maxTracks, seen, out);
 
             int browseRows = 0;
             if (out.isEmpty()) {
-                JSONObject browseResp = post(headers, BROWSE, createBody().put("browseId", "VL" + rawId));
+                JSONObject browseResp = post(headers, BROWSE,
+                        createBody(CLASSIC_CLIENT_VERSION).put("browseId", "VL" + rawId), CLASSIC_CLIENT_VERSION);
                 List<JSONObject> rows = new ArrayList<>();
                 WebRequests.collectRenderers(browseResp, "musicResponsiveListItemRenderer", rows);
                 browseRows = rows.size();
                 for (JSONObject row : rows) {
                     if (out.size() >= maxTracks) break;
-                    HistoryTrack t = parseListItemTrack(row);
+                    HistoryTrack t = parseListItemTrack(row, "Playlist");
                     if (t != null && seen.add(t.videoId())) out.add(t);
                 }
             }
 
-            lastTracksDebug = "ok:panels=" + panels.size() + ",browseRows=" + browseRows + ",out=" + out.size();
+            lastTracksDebug = "ok:browseRows=" + browseRows + ",out=" + out.size();
             return out;
         } catch (Exception ex) {
             lastTracksDebug = "err:" + ex.getClass().getSimpleName() + ":" + ex.getMessage();
@@ -417,8 +418,24 @@ public final class AccountHistoryClient {
         }
     }
 
+    private static void collectPanelTracks(JSONObject resp, String sectionTitle, int max,
+                                           Set<String> seen, List<HistoryTrack> out) {
+        List<JSONObject> panels = new ArrayList<>();
+        WebRequests.collectRenderers(resp, "playlistPanelVideoRenderer", panels);
+        for (JSONObject row : panels) {
+            if (out.size() >= max) break;
+            String vid = row.optString("videoId");
+            String title = getText(row.opt("title")).trim();
+            String byline = getText(row.opt("shortBylineText")).trim();
+            if (byline.isEmpty()) byline = getText(row.opt("longBylineText")).trim();
+            if (!vid.isEmpty() && !title.isEmpty() && seen.add(vid)) {
+                out.add(new HistoryTrack(vid, title, extractArtist(byline), sectionTitle));
+            }
+        }
+    }
+
     @Nullable
-    private static HistoryTrack parseListItemTrack(JSONObject row) {
+    private static HistoryTrack parseListItemTrack(JSONObject row, String sectionTitle) {
         String videoId = extractVideoId(row);
         if (videoId.isEmpty()) return null;
         JSONArray cols = row.optJSONArray("flexColumns");
@@ -427,12 +444,15 @@ public final class AccountHistoryClient {
         if (title.isEmpty()) return null;
         String subtitle = (cols != null && cols.length() > 1)
                 ? columnText(cols.optJSONObject(1)).trim() : getText(row.opt("subtitle")).trim();
-        return new HistoryTrack(videoId, title, extractArtist(subtitle), "Playlist");
+        return new HistoryTrack(videoId, title, extractArtist(subtitle), sectionTitle);
     }
 
     public static synchronized List<HistorySection> getHistorySections(boolean forceRefresh) {
         Map<String, String> headers = accountHeaders;
-        if (headers == null || !isAnyFeatureEnabled()) return List.of();
+        if (headers == null || !isAnyFeatureEnabled()) {
+            lastHistoryDebug = "skip:auth=" + (headers != null);
+            return List.of();
+        }
 
         long now = SystemClock.elapsedRealtime();
         if (!forceRefresh && !cachedHistory.isEmpty() && now - historyFetchedAtMs < CACHE_TTL_MS) {
@@ -440,25 +460,51 @@ public final class AccountHistoryClient {
         }
 
         try {
-            JSONObject resp = post(headers, BROWSE, createBody().put("browseId", HISTORY_BROWSE_ID));
-            List<JSONObject> shelves = new ArrayList<>();
-            WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
-
-            List<HistorySection> sections = new ArrayList<>();
-            for (JSONObject shelf : shelves) {
-                String title = getText(shelf.opt("title")).trim();
-                if (title.isEmpty()) title = "Recent";
-                String key = normalizeSectionKey(title);
-                List<HistoryTrack> items = parseShelfTracks(shelf, title, Integer.MAX_VALUE);
-                if (!items.isEmpty()) sections.add(new HistorySection(key, title, items));
+            // Try classic version first if current version uses binary elementRenderer blobs.
+            List<HistorySection> sections = fetchHistoryWithVersion(headers, CLASSIC_CLIENT_VERSION);
+            if (sections.isEmpty()) {
+                sections = fetchHistoryWithVersion(headers, Utils.getAppVersionName());
             }
-            cachedHistory = List.copyOf(sections);
-            historyFetchedAtMs = now;
+            if (!sections.isEmpty()) {
+                cachedHistory = List.copyOf(sections);
+                historyFetchedAtMs = now;
+            }
             return cachedHistory;
         } catch (Exception ex) {
+            lastHistoryDebug = "err:" + ex.getClass().getSimpleName() + ":" + ex.getMessage();
             RequestErrors.log("AccountHistoryClient.getHistorySections", ex);
             return cachedHistory;
         }
+    }
+
+    private static List<HistorySection> fetchHistoryWithVersion(Map<String, String> headers, String ver)
+            throws IOException, JSONException {
+        JSONObject resp = post(headers, BROWSE, createBody(ver).put("browseId", HISTORY_BROWSE_ID), ver);
+        List<JSONObject> shelves = new ArrayList<>();
+        WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
+
+        List<HistorySection> sections = new ArrayList<>();
+        for (JSONObject shelf : shelves) {
+            String title = getText(shelf.opt("title")).trim();
+            if (title.isEmpty()) title = "Recent";
+            String key = normalizeSectionKey(title);
+            List<HistoryTrack> items = parseShelfTracks(shelf, title, Integer.MAX_VALUE);
+            if (!items.isEmpty()) sections.add(new HistorySection(key, title, items));
+        }
+
+        if (sections.isEmpty()) {
+            List<JSONObject> rows = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", rows);
+            List<HistoryTrack> fallback = new ArrayList<>();
+            for (JSONObject row : rows) {
+                HistoryTrack t = parseListItemTrack(row, "Recent");
+                if (t != null) fallback.add(t);
+            }
+            if (!fallback.isEmpty()) sections.add(new HistorySection("recent", "Recent", fallback));
+        }
+
+        lastHistoryDebug = "ver=" + ver + ",shelves=" + shelves.size() + ",sections=" + sections.size();
+        return sections;
     }
 
     public static synchronized List<HistoryTrack> getLikedSongs(int limit, boolean forceRefresh) {
@@ -474,33 +520,50 @@ public final class AccountHistoryClient {
         try {
             List<HistoryTrack> out = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
-            JSONObject body = createBody().put("browseId", LIKED_BROWSE_ID);
 
+            String appVer = Utils.getAppVersionName();
+            JSONObject nextBody = createBody(appVer).put("playlistId", LIKED_PLAYLIST_ID);
             for (int page = 0; page < MAX_LIKED_PAGES && out.size() < limit; page++) {
-                JSONObject resp = post(headers, BROWSE, body);
-                List<JSONObject> shelves = new ArrayList<>();
-                WebRequests.collectRenderers(resp, "musicPlaylistShelfRenderer", shelves);
-                if (shelves.isEmpty()) WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
-
-                for (JSONObject shelf : shelves) {
-                    for (HistoryTrack t : parseShelfTracks(shelf, "Liked", limit - out.size())) {
-                        if (seen.add(t.videoId())) out.add(t);
-                    }
-                }
-                if (out.size() >= limit) break;
+                JSONObject resp = post(headers, NEXT, nextBody, appVer);
+                int before = out.size();
+                collectPanelTracks(resp, "Liked", limit, seen, out);
+                if (out.size() >= limit || out.size() == before) break;
 
                 List<JSONObject> cont = new ArrayList<>();
                 WebRequests.collectRenderers(resp, "nextContinuationData", cont);
                 if (cont.isEmpty()) break;
                 String token = cont.get(0).optString("continuation");
                 if (token.isEmpty()) break;
-                body = createBody().put("continuation", token);
+                nextBody = createBody(appVer).put("continuation", token);
+            }
+
+            if (out.size() < limit) {
+                JSONObject body = createBody(CLASSIC_CLIENT_VERSION).put("browseId", LIKED_BROWSE_ID);
+                for (int page = 0; page < MAX_LIKED_PAGES && out.size() < limit; page++) {
+                    JSONObject resp = post(headers, BROWSE, body, CLASSIC_CLIENT_VERSION);
+                    int before = out.size();
+                    List<JSONObject> rows = new ArrayList<>();
+                    WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", rows);
+                    for (JSONObject row : rows) {
+                        if (out.size() >= limit) break;
+                        HistoryTrack t = parseListItemTrack(row, "Liked");
+                        if (t != null && seen.add(t.videoId())) out.add(t);
+                    }
+                    if (out.size() >= limit || out.size() == before) break;
+
+                    List<JSONObject> cont = new ArrayList<>();
+                    WebRequests.collectRenderers(resp, "nextContinuationData", cont);
+                    if (cont.isEmpty()) break;
+                    String token = cont.get(0).optString("continuation");
+                    if (token.isEmpty()) break;
+                    body = createBody(CLASSIC_CLIENT_VERSION).put("continuation", token);
+                }
             }
 
             cachedLiked = List.copyOf(out);
             likedFetchedAtMs = now;
             cachedLikedTarget = limit;
-            return cachedLiked;
+            return cachedLiked.subList(0, Math.min(limit, cachedLiked.size()));
         } catch (Exception ex) {
             RequestErrors.log("AccountHistoryClient.getLikedSongs", ex);
             return cachedLiked.subList(0, Math.min(limit, cachedLiked.size()));
@@ -566,17 +629,8 @@ public final class AccountHistoryClient {
             if (item == null) continue;
             JSONObject row = item.optJSONObject("musicResponsiveListItemRenderer");
             if (row == null) continue;
-
-            String videoId = extractVideoId(row);
-            if (videoId.isEmpty()) continue;
-
-            JSONArray cols = row.optJSONArray("flexColumns");
-            if (cols == null || cols.length() == 0) continue;
-            String title = columnText(cols.optJSONObject(0)).trim();
-            if (title.isEmpty()) continue;
-
-            String subtitle = cols.length() > 1 ? columnText(cols.optJSONObject(1)).trim() : "";
-            out.add(new HistoryTrack(videoId, title, extractArtist(subtitle), sectionTitle));
+            HistoryTrack t = parseListItemTrack(row, sectionTitle);
+            if (t != null) out.add(t);
         }
         return out;
     }
@@ -644,23 +698,23 @@ public final class AccountHistoryClient {
         return id.startsWith("VL") ? id.substring(2) : id;
     }
 
-    private static JSONObject createBody() throws JSONException {
+    private static JSONObject createBody(String clientVersion) throws JSONException {
         return new JSONObject().put("context", new JSONObject().put("client", new JSONObject()
                 .put("clientName", CLIENT_NAME)
-                .put("clientVersion", Utils.getAppVersionName())
+                .put("clientVersion", clientVersion)
                 .put("hl", Requester.getAppLocale().getLanguage())));
     }
 
-    private static JSONObject post(Map<String, String> headers, Route.CompiledRoute route, JSONObject body)
+    private static JSONObject post(Map<String, String> headers, Route.CompiledRoute route,
+                                   JSONObject body, String clientVersion)
             throws IOException, JSONException {
         HttpURLConnection conn = Requester.getConnectionFromCompiledRoute(YT_API_URL, route);
         try {
-            String appVersion = Utils.getAppVersionName();
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("User-Agent", "com.google.android.apps.youtube.music/"
-                    + appVersion + " (Linux; U; Android " + Build.VERSION.RELEASE + ") gzip");
+                    + clientVersion + " (Linux; U; Android " + Build.VERSION.RELEASE + ") gzip");
             conn.setRequestProperty("X-YouTube-Client-Name", String.valueOf(CLIENT_ID));
-            conn.setRequestProperty("X-YouTube-Client-Version", appVersion);
+            conn.setRequestProperty("X-YouTube-Client-Version", clientVersion);
             Requester.setHeaders(conn, headers);
             conn.setInstanceFollowRedirects(false);
             conn.setUseCaches(false);
