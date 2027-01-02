@@ -48,7 +48,7 @@ final class AskMusicHistoryHelper {
         if (!isReady()) return "";
         return """
                 - historySlices: account slices to inspect if relevant \
-                (from: "today", "yesterday", "this_week", "last_week", "older", "liked", "weekly_habits", "playlists"), or [].
+                (from: "today", "yesterday", "this_week", "last_week", "this_month", "last_month", "older", "liked", "weekly_habits", "playlists"), or [].
                 - historyQuery: artist/song keyword to search in history/likes, or "".
                 - playlistQuery: name of an existing user playlist to read its tracks (check prior turns if user says "it"/"that playlist"), or "".
                 """;
@@ -143,6 +143,12 @@ final class AskMusicHistoryHelper {
             wanted.add("yesterday");
             wanted.add("this_week");
             wanted.add("recent");
+        }
+        if (lastMsg.contains("month") || lastMsg.contains("මාස")
+                || lastMsg.contains("පරණ") || lastMsg.contains("older")) {
+            wanted.add("this_month");
+            wanted.add("last_month");
+            wanted.add("older");
         }
         if (lastMsg.contains("liked") || lastMsg.contains("ලයික්")) {
             wanted.add("liked");
