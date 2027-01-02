@@ -460,7 +460,6 @@ public final class AccountHistoryClient {
         }
 
         try {
-            // Try classic version first if current version uses binary elementRenderer blobs.
             List<HistorySection> sections = fetchHistoryWithVersion(headers, CLASSIC_CLIENT_VERSION);
             if (sections.isEmpty()) {
                 sections = fetchHistoryWithVersion(headers, Utils.getAppVersionName());
@@ -492,19 +491,42 @@ public final class AccountHistoryClient {
             if (!items.isEmpty()) sections.add(new HistorySection(key, title, items));
         }
 
-        if (sections.isEmpty()) {
-            List<JSONObject> rows = new ArrayList<>();
-            WebRequests.collectRenderers(resp, "musicResponsiveListItemRenderer", rows);
-            List<HistoryTrack> fallback = new ArrayList<>();
-            for (JSONObject row : rows) {
-                HistoryTrack t = parseListItemTrack(row, "Recent");
-                if (t != null) fallback.add(t);
+        String c0 = "";
+        if (sections.isEmpty() && !shelves.isEmpty()) {
+            for (JSONObject shelf : shelves) {
+                JSONArray contents = shelf.optJSONArray("contents");
+                if (contents != null && contents.length() > 0) {
+                    JSONObject first = contents.optJSONObject(0);
+                    if (first != null) {
+                        c0 = describeKeys(first, 2);
+                        break;
+                    }
+                }
             }
-            if (!fallback.isEmpty()) sections.add(new HistorySection("recent", "Recent", fallback));
+            if (c0.isEmpty()) c0 = "shelfKeys=" + describeKeys(shelves.get(0), 2);
         }
 
-        lastHistoryDebug = "ver=" + ver + ",shelves=" + shelves.size() + ",sections=" + sections.size();
+        lastHistoryDebug = "ver=" + ver + ",shelves=" + shelves.size()
+                + ",sections=" + sections.size() + (c0.isEmpty() ? "" : ",c0=" + c0);
         return sections;
+    }
+
+    private static String describeKeys(JSONObject obj, int depth) {
+        StringBuilder sb = new StringBuilder("{");
+        int count = 0;
+        for (Iterator<String> it = obj.keys(); it.hasNext() && count < 8; count++) {
+            if (count > 0) sb.append(',');
+            String k = it.next();
+            sb.append(k);
+            if (depth > 0) {
+                Object child = obj.opt(k);
+                if (child instanceof JSONObject co) sb.append(describeKeys(co, depth - 1));
+                else if (child instanceof JSONArray ca && ca.length() > 0 && ca.opt(0) instanceof JSONObject co) {
+                    sb.append('[').append(describeKeys(co, depth - 1)).append(']');
+                }
+            }
+        }
+        return sb.append('}').toString();
     }
 
     public static synchronized List<HistoryTrack> getLikedSongs(int limit, boolean forceRefresh) {
@@ -627,12 +649,78 @@ public final class AccountHistoryClient {
         for (int i = 0; i < contents.length() && out.size() < max; i++) {
             JSONObject item = contents.optJSONObject(i);
             if (item == null) continue;
+
             JSONObject row = item.optJSONObject("musicResponsiveListItemRenderer");
-            if (row == null) continue;
-            HistoryTrack t = parseListItemTrack(row, sectionTitle);
-            if (t != null) out.add(t);
+            if (row != null) {
+                HistoryTrack t = parseListItemTrack(row, sectionTitle);
+                if (t != null) out.add(t);
+                continue;
+            }
+            JSONObject twoRow = item.optJSONObject("musicTwoRowItemRenderer");
+            if (twoRow != null) {
+                String vid = extractVideoId(twoRow);
+                String title = getText(twoRow.opt("title")).trim();
+                if (!vid.isEmpty() && !title.isEmpty()) {
+                    out.add(new HistoryTrack(vid, title, extractArtist(getText(twoRow.opt("subtitle")).trim()), sectionTitle));
+                }
+                continue;
+            }
+            HistoryTrack el = parseElementTrack(item, sectionTitle);
+            if (el != null) out.add(el);
         }
         return out;
+    }
+
+    @Nullable
+    private static HistoryTrack parseElementTrack(JSONObject item, String sectionTitle) {
+        String vid = findWatchVideoId(item);
+        if (vid == null || vid.isEmpty()) vid = findStringKey(item, "videoId");
+        if (vid == null || vid.isEmpty()) return null;
+
+        String title = findFirstTextKey(item, "title", "primaryText", "songTitle");
+        if (title == null || title.isEmpty()) return null;
+        String artist = findFirstTextKey(item, "subtitle", "secondaryText", "artistName");
+        return new HistoryTrack(vid, title.trim(), artist == null ? "" : extractArtist(artist.trim()), sectionTitle);
+    }
+
+    @Nullable
+    private static String findStringKey(@Nullable Object node, String targetKey) {
+        if (node instanceof JSONObject obj) {
+            String val = obj.optString(targetKey);
+            if (!val.isEmpty()) return val;
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String found = findStringKey(obj.opt(it.next()), targetKey);
+                if (found != null) return found;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = findStringKey(arr.opt(i), targetKey);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static String findFirstTextKey(@Nullable Object node, String... keys) {
+        if (node instanceof JSONObject obj) {
+            for (String k : keys) {
+                if (obj.has(k)) {
+                    String txt = getText(obj.opt(k)).trim();
+                    if (!txt.isEmpty()) return txt;
+                }
+            }
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String found = findFirstTextKey(obj.opt(it.next()), keys);
+                if (found != null) return found;
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = findFirstTextKey(arr.opt(i), keys);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static String extractVideoId(JSONObject row) {
