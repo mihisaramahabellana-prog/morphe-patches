@@ -100,26 +100,27 @@ final class AskMusicHistoryHelper {
     private static final Pattern YEAR_TOKEN_PATTERN = Pattern.compile("\\b(20\\d\\d)\\b");
     private static final Pattern MONTH_YEAR_KEY_PATTERN = Pattern.compile("^([a-z]+)_(20\\d\\d)$");
 
-    private record MonthSpec(String name, int calendarIndex, Pattern pattern) {
+    private record MonthSpec(String name, Pattern pattern) {
     }
 
     private static final List<MonthSpec> MONTH_SPECS = List.of(
-            monthSpec("january", Calendar.JANUARY, "january", "jan", "ජනවාරි"),
-            monthSpec("february", Calendar.FEBRUARY, "february", "feb", "පෙබරවාරි"),
-            monthSpec("march", Calendar.MARCH, "march", "mar", "මාර්තු"),
-            monthSpec("april", Calendar.APRIL, "april", "apr", "අප්‍රේල්"),
+            monthSpec("january", "jan", "ජනවාරි"),
+            monthSpec("february", "feb", "පෙබරවාරි"),
+            monthSpec("march", "mar", "මාර්තු"),
+            monthSpec("april", "apr", "අප්‍රේල්"),
             // Guard English "may" to avoid false positives from modal verb "may".
-            new MonthSpec("may", Calendar.MAY, Pattern.compile(
-                    "(?:\\b(?:in|from|during|of)\\s+(may)(?:\\s+(20\\d\\d))?\\b"
-                            + "|\\b(20\\d\\d)\\s+(may)\\b|\\b(may)\\s+(20\\d\\d)\\b|මැයි)",
+            new MonthSpec("may", Pattern.compile(
+                    "(?:\\b(?:in|from|during|of)\\s+may(?:\\s+20\\d\\d)?\\b"
+                            + "|\\b20\\d\\d\\s+(?:may\\b|මැයි)"
+                            + "|(?:\\bmay(?=\\s+20\\d\\d\\b)|මැයි)(?:\\s+20\\d\\d\\b)?)",
                     Pattern.CASE_INSENSITIVE)),
-            monthSpec("june", Calendar.JUNE, "june", "jun", "ජූනි|ජුනි"),
-            monthSpec("july", Calendar.JULY, "july", "jul", "ජූලි|ජුලි"),
-            monthSpec("august", Calendar.AUGUST, "august", "aug", "අගෝස්තු"),
-            monthSpec("september", Calendar.SEPTEMBER, "september", "sept?", "සැප්තැම්බර්"),
-            monthSpec("october", Calendar.OCTOBER, "october", "oct", "ඔක්තෝබර්"),
-            monthSpec("november", Calendar.NOVEMBER, "november", "nov", "නොවැම්බර්"),
-            monthSpec("december", Calendar.DECEMBER, "december", "dec", "දෙසැම්බර්")
+            monthSpec("june", "jun", "ජූනි|ජුනි"),
+            monthSpec("july", "jul", "ජූලි|ජුලි"),
+            monthSpec("august", "aug", "අගෝස්තු"),
+            monthSpec("september", "sept?", "සැප්තැම්බර්"),
+            monthSpec("october", "oct", "ඔක්තෝබර්"),
+            monthSpec("november", "nov", "නොවැම්බර්"),
+            monthSpec("december", "dec", "දෙසැම්බර්")
     );
 
     private static final Map<String, Integer> MONTH_INDEX_BY_NAME = Map.ofEntries(
@@ -137,12 +138,12 @@ final class AskMusicHistoryHelper {
             Map.entry("december", Calendar.DECEMBER)
     );
 
-    private static MonthSpec monthSpec(String name, int calIndex, String abbr, String sinhala) {
+    private static MonthSpec monthSpec(String name, String abbr, String sinhala) {
         Pattern p = Pattern.compile(
-                "(?:\\b(20\\d\\d)\\s+)?(?:\\b" + name + "\\b|\\b" + abbr + "\\s+(?=20\\d\\d\\b)|" + sinhala + ")"
-                        + "(?:\\s+(20\\d\\d)\\b)?",
+                "(?:\\b20\\d\\d\\s+(?:" + name + "\\b|" + abbr + "\\b|" + sinhala + ")"
+                        + "|(?:\\b" + name + "\\b|\\b" + abbr + "(?=\\s+20\\d\\d\\b)|" + sinhala + ")(?:\\s+20\\d\\d\\b)?)",
                 Pattern.CASE_INSENSITIVE);
-        return new MonthSpec(name, calIndex, p);
+        return new MonthSpec(name, p);
     }
 
     private AskMusicHistoryHelper() {}
@@ -374,7 +375,7 @@ final class AskMusicHistoryHelper {
                         sec -> sec.key().equals("this_month")
                                 || sec.key().equals(currentMonthKey)
                                 || sec.key().equals(currentMonthName),
-                        MAX_MONTH_TRACKS, emittedKeys, songs, likedIds);
+                        MAX_MONTH_TRACKS, false, emittedKeys, songs, likedIds);
                 if (matched) {
                     appendedAny = true;
                 } else {
@@ -387,15 +388,17 @@ final class AskMusicHistoryHelper {
                 boolean matched = appendMatchingSections(out, sections,
                         sec -> sec.key().equals("last_month")
                                 || AccountHistoryClient.sectionKeyMatches(sec.key(), prevMonthKey),
-                        MAX_MONTH_TRACKS, emittedKeys, songs, likedIds);
+                        MAX_MONTH_TRACKS, false, emittedKeys, songs, likedIds);
                 if (matched) appendedAny = true;
                 continue;
             }
 
             int cap = isRecentWindow(target) ? perSliceCap : MAX_MONTH_TRACKS;
+            // For bare month names like "december", emit only the most recent matching year to save tokens.
+            boolean firstMatchOnly = MONTH_INDEX_BY_NAME.containsKey(target);
             boolean matched = appendMatchingSections(out, sections,
                     sec -> matchesWantedSection(sec, target),
-                    cap, emittedKeys, songs, likedIds);
+                    cap, firstMatchOnly, emittedKeys, songs, likedIds);
             if (matched) appendedAny = true;
         }
 
@@ -409,7 +412,7 @@ final class AskMusicHistoryHelper {
 
             boolean matched = appendMatchingSections(out, sections,
                     sec -> fallbackKeys.contains(sec.key()),
-                    perSliceCap, emittedKeys, songs, likedIds);
+                    perSliceCap, false, emittedKeys, songs, likedIds);
             if (matched) {
                 out.append("(Current month plays shown from recent history sections.)\n");
                 appendedAny = true;
@@ -424,6 +427,7 @@ final class AskMusicHistoryHelper {
 
     private static boolean appendMatchingSections(StringBuilder out, List<HistorySection> sections,
                                                   SectionPredicate predicate, int maxTracks,
+                                                  boolean firstMatchOnly,
                                                   Set<String> emittedKeys,
                                                   Map<String, Track> songs, Set<String> likedIds) {
         boolean matched = false;
@@ -434,6 +438,7 @@ final class AskMusicHistoryHelper {
                 appendTracks(out, "History (" + sec.title() + ")", sec.tracks(),
                         maxTracks, songs, likedIds, false, false);
             }
+            if (firstMatchOnly) break;
         }
         return matched;
     }
@@ -755,7 +760,7 @@ final class AskMusicHistoryHelper {
             } else {
                 String tag = SmartDownloadsPatch.isPatchIncluded()
                         ? AskMusicSmartDownloads.getTag(t.videoId())
-                        : (OfflineVideoExporter.isExportable(t.videoId()) ? " [dl]" : "");
+                        : (OfflineVideoExporter.isExportable(t.videoId()) ? " [downloaded=yes]" : "");
                 if (isLiked) {
                     tag = ensureLikedTag(tag);
                 }
