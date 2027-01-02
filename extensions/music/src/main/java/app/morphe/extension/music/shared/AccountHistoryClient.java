@@ -170,6 +170,19 @@ public final class AccountHistoryClient {
         playlistsFetchedAtMs = 0L;
     }
 
+    public static synchronized void invalidateLikedCache() {
+        likedFetchedAtMs = 0L;
+    }
+
+    public static synchronized void removeLikedTrack(String videoId) {
+        if (videoId == null || videoId.isEmpty() || cachedLiked.isEmpty()) return;
+        List<HistoryTrack> updated = new ArrayList<>(cachedLiked.size());
+        for (HistoryTrack t : cachedLiked) {
+            if (!t.videoId().equals(videoId)) updated.add(t);
+        }
+        cachedLiked = List.copyOf(updated);
+    }
+
     public static boolean isAuthenticated() {
         return accountHeaders != null;
     }
@@ -262,11 +275,9 @@ public final class AccountHistoryClient {
                             cols.length() > 1 ? columnText(cols.optJSONObject(1)).trim() : "", found);
                 }
 
-                if (found.isEmpty()) {
-                    collectAnyPlaylists(resp, found, limit);
-                }
-
+                if (found.isEmpty()) collectAnyPlaylists(resp, found, limit);
                 if (found.size() >= limit) break;
+
                 List<JSONObject> cont = new ArrayList<>();
                 WebRequests.collectRenderers(resp, "nextContinuationData", cont);
                 if (cont.isEmpty()) break;
@@ -370,7 +381,6 @@ public final class AccountHistoryClient {
             List<HistoryTrack> out = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
 
-            // 1) Primary: youtubei/v1/next returns playlistPanelVideoRenderer items reliably on ANDROID_MUSIC.
             JSONObject nextResp = post(headers, NEXT, createBody().put("playlistId", rawId));
             List<JSONObject> panels = new ArrayList<>();
             WebRequests.collectRenderers(nextResp, "playlistPanelVideoRenderer", panels);
@@ -385,7 +395,6 @@ public final class AccountHistoryClient {
                 }
             }
 
-            // 2) Fallback: browse VL<playlistId>
             int browseRows = 0;
             if (out.isEmpty()) {
                 JSONObject browseResp = post(headers, BROWSE, createBody().put("browseId", "VL" + rawId));
