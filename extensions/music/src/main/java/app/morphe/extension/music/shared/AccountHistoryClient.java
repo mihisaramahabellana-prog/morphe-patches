@@ -78,6 +78,7 @@ public final class AccountHistoryClient {
 
     private static final long CACHE_TTL_MS = TimeUnit.MINUTES.toMillis(10);
     private static final int MAX_LIBRARY_PAGES = 5;
+    private static final int MAX_HISTORY_PAGES = 5;
     private static final int MAX_LIKED_PAGES = 4;
     private static final int CONNECT_TIMEOUT_MS = 15_000;
     private static final int READ_TIMEOUT_MS = 20_000;
@@ -478,55 +479,69 @@ public final class AccountHistoryClient {
 
     private static List<HistorySection> fetchHistoryWithVersion(Map<String, String> headers, String ver)
             throws IOException, JSONException {
-        JSONObject resp = post(headers, BROWSE, createBody(ver).put("browseId", HISTORY_BROWSE_ID), ver);
-        List<JSONObject> shelves = new ArrayList<>();
-        WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
+        Map<String, String> titlesByKey = new LinkedHashMap<>();
+        Map<String, List<HistoryTrack>> tracksByKey = new LinkedHashMap<>();
+        Map<String, Set<String>> seenByKey = new LinkedHashMap<>();
+        String lastKey = "recent";
+        String lastTitle = "Recent";
+        int pages = 0;
+
+        JSONObject body = createBody(ver).put("browseId", HISTORY_BROWSE_ID);
+        for (int page = 0; page < MAX_HISTORY_PAGES; page++) {
+            JSONObject resp = post(headers, BROWSE, body, ver);
+            pages++;
+
+            List<JSONObject> shelves = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicShelfRenderer", shelves);
+            for (JSONObject shelf : shelves) {
+                String title = getText(shelf.opt("title")).trim();
+                if (title.isEmpty()) title = lastTitle;
+                String key = normalizeSectionKey(title);
+                lastKey = key;
+                lastTitle = title;
+                appendIntoSection(key, title, parseShelfTracks(shelf, title, Integer.MAX_VALUE),
+                        titlesByKey, tracksByKey, seenByKey);
+            }
+
+            List<JSONObject> contShelves = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "musicShelfContinuation", contShelves);
+            for (JSONObject shelf : contShelves) {
+                appendIntoSection(lastKey, lastTitle, parseShelfTracks(shelf, lastTitle, Integer.MAX_VALUE),
+                        titlesByKey, tracksByKey, seenByKey);
+            }
+
+            List<JSONObject> cont = new ArrayList<>();
+            WebRequests.collectRenderers(resp, "nextContinuationData", cont);
+            if (cont.isEmpty()) break;
+            String token = cont.get(0).optString("continuation");
+            if (token.isEmpty()) break;
+            body = createBody(ver).put("continuation", token);
+        }
 
         List<HistorySection> sections = new ArrayList<>();
-        for (JSONObject shelf : shelves) {
-            String title = getText(shelf.opt("title")).trim();
-            if (title.isEmpty()) title = "Recent";
-            String key = normalizeSectionKey(title);
-            List<HistoryTrack> items = parseShelfTracks(shelf, title, Integer.MAX_VALUE);
-            if (!items.isEmpty()) sections.add(new HistorySection(key, title, items));
+        StringBuilder counts = new StringBuilder();
+        for (String key : tracksByKey.keySet()) {
+            List<HistoryTrack> list = tracksByKey.get(key);
+            if (list == null || list.isEmpty()) continue;
+            sections.add(new HistorySection(key, titlesByKey.getOrDefault(key, "Recent"), List.copyOf(list)));
+            if (counts.length() > 0) counts.append('/');
+            counts.append(key).append(':').append(list.size());
         }
-
-        String c0 = "";
-        if (sections.isEmpty() && !shelves.isEmpty()) {
-            for (JSONObject shelf : shelves) {
-                JSONArray contents = shelf.optJSONArray("contents");
-                if (contents != null && contents.length() > 0) {
-                    JSONObject first = contents.optJSONObject(0);
-                    if (first != null) {
-                        c0 = describeKeys(first, 2);
-                        break;
-                    }
-                }
-            }
-            if (c0.isEmpty()) c0 = "shelfKeys=" + describeKeys(shelves.get(0), 2);
-        }
-
-        lastHistoryDebug = "ver=" + ver + ",shelves=" + shelves.size()
-                + ",sections=" + sections.size() + (c0.isEmpty() ? "" : ",c0=" + c0);
+        lastHistoryDebug = "ver=" + ver + ",pages=" + pages + ",counts=" + counts;
         return sections;
     }
 
-    private static String describeKeys(JSONObject obj, int depth) {
-        StringBuilder sb = new StringBuilder("{");
-        int count = 0;
-        for (Iterator<String> it = obj.keys(); it.hasNext() && count < 8; count++) {
-            if (count > 0) sb.append(',');
-            String k = it.next();
-            sb.append(k);
-            if (depth > 0) {
-                Object child = obj.opt(k);
-                if (child instanceof JSONObject co) sb.append(describeKeys(co, depth - 1));
-                else if (child instanceof JSONArray ca && ca.length() > 0 && ca.opt(0) instanceof JSONObject co) {
-                    sb.append('[').append(describeKeys(co, depth - 1)).append(']');
-                }
-            }
+    private static void appendIntoSection(String key, String title, List<HistoryTrack> items,
+                                          Map<String, String> titlesByKey,
+                                          Map<String, List<HistoryTrack>> tracksByKey,
+                                          Map<String, Set<String>> seenByKey) {
+        if (items.isEmpty()) return;
+        titlesByKey.putIfAbsent(key, title);
+        List<HistoryTrack> list = tracksByKey.computeIfAbsent(key, k -> new ArrayList<>());
+        Set<String> seen = seenByKey.computeIfAbsent(key, k -> new LinkedHashSet<>());
+        for (HistoryTrack t : items) {
+            if (seen.add(t.videoId())) list.add(t);
         }
-        return sb.append('}').toString();
     }
 
     public static synchronized List<HistoryTrack> getLikedSongs(int limit, boolean forceRefresh) {
@@ -779,6 +794,8 @@ public final class AccountHistoryClient {
         if (lower.contains("yesterday")) return "yesterday";
         if (lower.contains("this week")) return "this_week";
         if (lower.contains("last week")) return "last_week";
+        if (lower.contains("this month")) return "this_month";
+        if (lower.contains("last month")) return "last_month";
         return "older";
     }
 
