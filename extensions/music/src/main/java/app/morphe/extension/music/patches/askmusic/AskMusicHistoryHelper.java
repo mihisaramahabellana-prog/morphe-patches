@@ -32,10 +32,6 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.OfflineVideoExporter;
 import app.morphe.extension.shared.utils.JsonUtils;
 
-/**
- * Provides AskMusic with strict on-demand access to YouTube Music history slices,
- * deep history search, liked songs, and library playlists.
- */
 final class AskMusicHistoryHelper {
 
     private static final int MAX_DAILY_OR_WEEKLY_TRACKS = 100;
@@ -84,7 +80,6 @@ final class AskMusicHistoryHelper {
         Set<String> wanted = new LinkedHashSet<>();
         String explicitSlice = detectExplicitTimeSlice(lastMsg);
         if (explicitSlice != null) {
-            // Exact time request from the user always wins to prevent mixing Today/Yesterday/This week.
             wanted.add(explicitSlice);
             if (lastMsg.contains("liked") || lastMsg.contains("ලයික්")) wanted.add("liked");
         } else {
@@ -130,7 +125,13 @@ final class AskMusicHistoryHelper {
             }
         }
         if (needHistory && query.isEmpty() && !appendedHistory) {
-            out.append("\nHistory requested: no tracks found for ").append(wanted).append(".\n");
+            StringBuilder avail = new StringBuilder();
+            for (HistorySection sec : sections) {
+                if (avail.length() > 0) avail.append(", ");
+                avail.append(sec.key()).append('(').append(sec.title()).append(':').append(sec.tracks().size()).append(')');
+            }
+            out.append("\nHistory requested: no tracks found for ").append(wanted)
+                    .append(". Available: [").append(avail).append("] debug=").append(AccountHistoryClient.getLastHistoryDebug()).append('\n');
         }
 
         if (wanted.contains("liked")) {
