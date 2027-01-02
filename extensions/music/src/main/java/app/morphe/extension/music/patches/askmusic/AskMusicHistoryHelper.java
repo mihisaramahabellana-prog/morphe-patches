@@ -32,9 +32,9 @@ import app.morphe.extension.shared.utils.JsonUtils;
 
 final class AskMusicHistoryHelper {
 
-    private static final int MAX_SLICE_TRACKS = 20;
+    private static final int MAX_SLICE_TRACKS = 30;
     private static final int MAX_PLAYLISTS = 30;
-    private static final int MAX_PLAYLIST_TRACKS = 25;
+    private static final int MAX_PLAYLIST_TRACKS = 30;
     private static final int MAX_LIKED_LOOKUP = 60;
     private static final int MAX_SEARCH_MATCHES = 12;
 
@@ -68,6 +68,7 @@ final class AskMusicHistoryHelper {
 
         Set<String> wanted = new LinkedHashSet<>();
         for (String s : slices) wanted.add(s.trim().toLowerCase(Locale.ROOT));
+        addKeywordFallbackSlices(convLower, wanted);
 
         StringBuilder out = new StringBuilder();
         Set<String> seenIds = new LinkedHashSet<>();
@@ -105,13 +106,19 @@ final class AskMusicHistoryHelper {
             String habits = AccountHistoryClient.buildWeeklyHabitSummary(sections, 5, 10);
             if (!habits.isEmpty()) out.append('\n').append(habits);
         }
+        boolean appendedAnyHistory = false;
         for (HistorySection sec : sections) {
-            if (wanted.contains(sec.key())) {
+            if (wanted.contains(sec.key()) || (wanted.contains("today") && sec.key().equals("recent"))) {
                 appendTracks(out, "History (" + sec.title() + ")", sec.tracks(), MAX_SLICE_TRACKS, seenIds, songs, false);
+                appendedAnyHistory = true;
             }
         }
+        if (needHistory && !appendedAnyHistory && sections.isEmpty()) {
+            out.append("\nAccount listening history: none (debug=")
+                    .append(AccountHistoryClient.getLastHistoryDebug()).append(")\n");
+        }
         if (wanted.contains("liked")) {
-            appendTracks(out, "Account liked songs", liked, MAX_SLICE_TRACKS, seenIds, songs, true);
+            appendTracks(out, "Account liked songs", liked, MAX_LIKED_LOOKUP, seenIds, songs, true);
         }
         if (!query.isEmpty()) {
             List<HistoryTrack> matches = new ArrayList<>();
@@ -120,6 +127,26 @@ final class AskMusicHistoryHelper {
             appendTracks(out, "History matches for \"" + query + '"', matches, MAX_SEARCH_MATCHES, seenIds, songs, false);
         }
         return out.toString();
+    }
+
+    private static void addKeywordFallbackSlices(String convLower, Set<String> wanted) {
+        String lastMsg = convLower;
+        int lastUser = convLower.lastIndexOf("user:");
+        if (lastUser >= 0) lastMsg = convLower.substring(lastUser);
+
+        if (lastMsg.contains("history") || lastMsg.contains("හිස්ට්‍රි")
+                || lastMsg.contains("අහපු") || lastMsg.contains("played") || lastMsg.contains("listened")
+                || lastMsg.contains("ඊයේ") || lastMsg.contains("yesterday")
+                || lastMsg.contains("අද") || lastMsg.contains("today")
+                || lastMsg.contains("සතිය") || lastMsg.contains("week")) {
+            wanted.add("today");
+            wanted.add("yesterday");
+            wanted.add("this_week");
+            wanted.add("recent");
+        }
+        if (lastMsg.contains("liked") || lastMsg.contains("ලයික්")) {
+            wanted.add("liked");
+        }
     }
 
     @Nullable
